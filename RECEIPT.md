@@ -1,11 +1,11 @@
-# Package receipt — rftoolspower 0.1.15
+# Package receipt — rftoolspower 0.1.16
 
 | field | value |
 |---|---|
-| version | `0.1.15` |
+| version | `0.1.16` |
 | file | `rftoolspower.hmod` |
-| bytes | 234,140 |
-| sha256 | `96c8cc3c133b8e107c6d1da4579c10435dde028f1240216dea1cb033c6b24d33` |
+| bytes | 236,069 |
+| sha256 | `be827f25ea4947e83346f49b677e00d7cc2ef451c4491bf2a152bf574e202add` |
 | source | this tag — the tree here is the source that produced the archive |
 | game | 26.3 |
 | horizon | `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` |

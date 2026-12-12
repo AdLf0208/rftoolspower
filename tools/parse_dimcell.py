@@ -2,9 +2,11 @@
 """Parse a `/rftoolspower dimcell` reply into shell assignments.
 
     Dimensional Cell at 302,101,80: tier=simple local=0/250000 network=0/500000 n=2 \
-        net=7 sides=none,none,none,none,none,none t=324 nonce=9
+        net=7 sides=none,none,none,none,none,none \
+        charge rftoolspower:cell1 x1 (30000 FE, cap=yes) t=324 nonce=9
 
-Prints `ok=1` with `DX DY DZ DTILE DLOCAL DLCAP DNETWORK DNCAP DN DNET DSIDES DT DNONCE`.
+Prints `ok=1` with `DX DY DZ DTILE DLOCAL DLCAP DNETWORK DNCAP DN DNET DSIDES \
+DCHARGE_ITEM DCHARGE_COUNT DCHARGE_FE DCHARGE_CAP DT DNONCE`.
 `ok=0` (exit 1) for anything else, so a refusal is never mistaken for a reading.
 """
 
@@ -18,8 +20,12 @@ LINE = re.compile(
     r"^Dimensional Cell at (?P<x>-?\d+),(?P<y>-?\d+),(?P<z>-?\d+): "
     r"tier=(?P<tier>[a-z]+) local=(?P<local>-?\d+)/(?P<lcap>\d+) "
     r"network=(?P<network>-?\d+)/(?P<ncap>\d+) n=(?P<n>\d+) net=(?P<net>-?\d+) "
-    r"sides=(?P<sides>[a-z]+(?:,[a-z]+){5}) t=(?P<t>-?\d+)"
+    r"sides=(?P<sides>[a-z]+(?:,[a-z]+){5}) charge (?P<charge>.*?) t=(?P<t>-?\d+)"
     r"(?: nonce=(?P<nonce>\S+))?$"
+)
+
+CHARGE = re.compile(
+    r"^(?P<item>\S+) x(?P<count>\d+) \((?P<fe>-?\d+) FE, cap=(?P<cap>yes|no)\)$"
 )
 
 NAMES = {
@@ -34,6 +40,10 @@ NAMES = {
     "n": "DN",
     "net": "DNET",
     "sides": "DSIDES",
+    "charge_item": "DCHARGE_ITEM",
+    "charge_count": "DCHARGE_COUNT",
+    "charge_fe": "DCHARGE_FE",
+    "charge_cap": "DCHARGE_CAP",
     "t": "DT",
     "nonce": "DNONCE",
 }
@@ -49,6 +59,11 @@ def main() -> int:
         print("ok=0")
         return 1
     values = match.groupdict()
+    charge = CHARGE.match(values.pop("charge"))
+    values["charge_item"] = charge["item"] if charge else "empty"
+    values["charge_count"] = charge["count"] if charge else 0
+    values["charge_fe"] = charge["fe"] if charge else 0
+    values["charge_cap"] = charge["cap"] if charge else "no"
     if args.nonce is not None and values["nonce"] != args.nonce:
         print("ok=0")
         print(

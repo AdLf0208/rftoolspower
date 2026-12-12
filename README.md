@@ -143,6 +143,8 @@ Ten families so far (slice 14 added the dimensional cell; slice 15 its own item 
   the artefact's `DimensionalCellData.energy` and `networkId`); placing it four blocks from its
   partner restores the shared pool, and a doctored store above the tier's capacity clamps on
   placement;
+- charges an **energy item in its third slot at 30,000 FE a tick** out of the shared pool
+  (upstream's `powercellChargePerTick`); a powercell item is such an energy item;
 - reads out through `/rftoolspower dimcell <pos> [nonce]`; the card's own id is read with
   `/rftoolspower card [nonce]`. The three cell recipes need the parent's machine frame or infused
   diamond and craft nothing in this build; the card's purely vanilla recipe does craft.
@@ -165,7 +167,7 @@ packed.
 | `src/support.rs` | the glue: every block entity Part, the container and buffer declarations, the ticks, the clicks, the drops, the redstone, the `fireMonitors` notice, the blazing rod's item component and the commands |
 | `src/lib.rs` | the one `impl mod_api::Hooks` |
 | `assets/`, `data/` | the carried content, built by `tools/assemble_content.py` |
-| `tools/e2e.sh` | the in-game leg (phases A–BS, BT–BW, DA–DE and DF–DH) |
+| `tools/e2e.sh` | the in-game leg (phases A–BS, BT–BW, DA–DE, DF–DH and DI–DJ) |
 | `tools/build-e2e-game.sh`, `tools/harness-receiver/` | the e2e-only energy receiver the push is proven against (never in the `.hmod`) |
 | `notes.md` | the slices, the evidence, the gaps |
 | `FINDINGS.md` | the upstream behaviour extracted (analysis only) |

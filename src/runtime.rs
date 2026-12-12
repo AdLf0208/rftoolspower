@@ -2034,6 +2034,9 @@ pub const DIM_RF_PER_NORMAL_CELL: i32 = 1_000_000;
 pub const DIM_SIMPLE_FACTOR: i32 = 4;
 /// `DimensionalCellConfiguration.advancedFactor` (4).
 pub const DIM_ADVANCED_FACTOR: i32 = 4;
+/// FE a tick the cell gives an energy item in its charge slot
+/// (`DimensionalCellConfiguration.CHARGEITEMPERTICK`, `powercellChargePerTick`, default 30,000).
+pub const DIM_CHARGE_PER_TICK: i32 = 30_000;
 
 /// A dimensional cell's tier (`blocks/DimensionalCellType.java`), read from the block's id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2150,6 +2153,32 @@ pub fn dim_receive(cells: &mut [DimCell], request: u32) -> u32 {
         cell.energy = cell.energy.saturating_add(i32::try_from(put).unwrap_or(0));
         left -= put;
         taken += put;
+    }
+    taken
+}
+
+/// What the dimensional cell offers its charge-slot item this tick (upstream
+/// `handleChargingItem`: `min(CHARGEITEMPERTICK, getEnergyStored())`, then the item's own handler
+/// caps it at its remaining room). `stored` is the pool's store — the local store when unlinked.
+#[must_use]
+pub fn dim_charge_step(stored: i64, room: i32) -> i32 {
+    let stored = i32::try_from(stored.min(i64::from(i32::MAX))).unwrap_or(i32::MAX);
+    stored.min(DIM_CHARGE_PER_TICK).min(room.max(0)).max(0)
+}
+
+/// Drain up to `request` FE from a pool, the asked cell first (upstream's network extract and this
+/// port's OUTPUT drain): returns what actually moved.
+pub fn dim_extract(cells: &mut [DimCell], request: u32) -> u32 {
+    let mut left = request;
+    let mut taken = 0;
+    for cell in cells.iter_mut() {
+        if left == 0 {
+            break;
+        }
+        let take = left.min(u32::try_from(cell.energy.max(0)).unwrap_or(0));
+        cell.energy -= i32::try_from(take).unwrap_or(0);
+        left -= take;
+        taken += take;
     }
     taken
 }
@@ -4408,6 +4437,60 @@ mod tests {
             2_500,
             "1,250 a side a tick, not 100,000"
         );
+    }
+
+    // Slice 16 — the dimensional cell's charge-item slot (`handleChargingItem`, slot 2).
+
+    #[test]
+    fn a_dim_charge_item_takes_30_000_fe_a_tick() {
+        assert_eq!(DIM_CHARGE_PER_TICK, 30_000, "powercellChargePerTick");
+        assert_eq!(dim_charge_step(100_000, 500_000), 30_000);
+        assert_eq!(dim_charge_step(10_000_000, 500_000), 30_000);
+    }
+
+    #[test]
+    fn a_dim_charge_item_takes_no_more_than_the_pool_holds() {
+        assert_eq!(dim_charge_step(10_000, 500_000), 10_000);
+        assert_eq!(dim_charge_step(0, 500_000), 0);
+        assert_eq!(dim_charge_step(-1, 500_000), 0);
+    }
+
+    #[test]
+    fn a_dim_charge_item_takes_no_more_than_its_own_room() {
+        assert_eq!(dim_charge_step(100_000, 250), 250);
+        assert_eq!(dim_charge_step(100_000, 0), 0, "a full item takes nothing");
+        assert_eq!(dim_charge_step(100_000, -5), 0);
+    }
+
+    #[test]
+    fn a_dim_charge_drains_the_asked_cell_first() {
+        let mut cells = [
+            DimCell {
+                tier: DimTier::Simple,
+                energy: 100_000,
+                network: 7,
+            },
+            DimCell {
+                tier: DimTier::Simple,
+                energy: 0,
+                network: 7,
+            },
+            DimCell {
+                tier: DimTier::Simple,
+                energy: 50_000,
+                network: 7,
+            },
+        ];
+        assert_eq!(dim_extract(&mut cells, 30_000), 30_000);
+        assert_eq!(cells[0].energy, 70_000, "the asked cell pays first");
+        assert_eq!(cells[2].energy, 50_000, "later cells are untouched");
+        assert_eq!(dim_extract(&mut cells, 120_000), 120_000);
+        assert_eq!(cells[0].energy, 0);
+        assert_eq!(cells[2].energy, 0);
+        assert_eq!(dim_stored(&cells), 0);
+        assert_eq!(dim_extract(&mut cells, 1), 0, "an empty pool moves nothing");
+        let mut none: [DimCell; 0] = [];
+        assert_eq!(dim_extract(&mut none, 30_000), 0);
     }
 
     // Slice 15 — the dimensional cell's own item payload (the data-copy path at e44463ca).

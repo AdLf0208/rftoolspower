@@ -30,10 +30,11 @@ use crate::runtime::{
     MAX_DISTANCE, MAX_INFUSE, MONITOR_SIGNAL, Monitor, MonitorMode, NETWORK_MAX, OBSERVE_TICKS,
     PEARL, PowerLevel, Pulse, ROD_START_STEPS, Rod, RodSlot, SideMode, Sides, Tier, as_capability,
     capacity as network_capacity, charge_step, clamp_agitator, clamp_blazing, clamp_endergenic,
-    clamp_energy, clamp_infuser, clamped_energy, dim_capacity, dim_card_network, dim_drop_payload,
-    dim_receive, dim_restore_payload, dim_stored, generator_rf_per_tick, infused_factor,
-    network_valid, pearl_lost, receive as network_receive, restored, rf_per_tick, rising_edge,
-    send_amount, stored as network_stored, take as network_take,
+    clamp_energy, clamp_infuser, clamped_energy, dim_capacity, dim_card_network, dim_charge_step,
+    dim_drop_payload, dim_extract, dim_receive, dim_restore_payload, dim_stored,
+    generator_rf_per_tick, infused_factor, network_valid, pearl_lost, receive as network_receive,
+    restored, rf_per_tick, rising_edge, send_amount, stored as network_stored,
+    take as network_take,
 };
 
 /// The generator block; the block entity type carries its own path.
@@ -246,7 +247,12 @@ pub(crate) fn declare(
     for block in [DIM_CELL, DIM_SIMPLE, DIM_ADVANCED, DIM_CREATIVE] {
         declare_dim_cell(r, block);
     }
-    if let Err(error) = r.block_entity_part(&kind, DimCellPart) {
+    if let Err(error) = r.block_entity_part(
+        &kind,
+        DimCellPart {
+            queue: Arc::clone(&queue),
+        },
+    ) {
         context.refuse(&format!(
             "rftoolspower: the dimensional cell part was refused: {error}"
         ));
@@ -650,7 +656,8 @@ pub(crate) fn on_level_tick_post(
         .lock()
         .expect("the rftoolspower charge queue lock is held for one drain")
         .take(event.level);
-    charge_queued(host, event.level, queued);
+    charge_queued(host, event.level, queued.clone());
+    dim_charge_queued(host, event.level, queued);
 }
 
 /// Charge the item in each queued generator's slot, taking exactly what moved out of its store.
@@ -693,6 +700,64 @@ fn charge_queued(host: &mut dyn ServerHost, level: LevelRef, queued: BTreeSet<[i
             let mut patch = Compound::new();
             patch.insert(KEY_ENERGY.into(), Tag::Int(stored - moved));
             let _ = entity.merge_data(host, patch);
+        }
+    }
+}
+
+/// The level-tick half of the dimensional cell's charge slot (`handleChargingItem`, slot 2):
+/// offer `min(30,000, the pool's store)` to the item's own `ITEM_ENERGY` handler and drain exactly
+/// what it took from the pool, the asked cell first (an unlinked cell's pool is itself, upstream's
+/// `getEnergyStored`/`extractEnergyInternal` local branch). Runs at the level tick's end for the
+/// same reason the generator's charge does.
+fn dim_charge_queued(host: &mut dyn ServerHost, level: LevelRef, queued: BTreeSet<[i32; 3]>) {
+    for pos in queued {
+        if DimTier::of_block(&block_id(&*host, level, pos).unwrap_or_default()).is_none() {
+            continue;
+        }
+        let mut cells = dim_pool(host, level, pos, None);
+        if cells.is_empty() {
+            continue;
+        }
+        let stored = dim_stored(&cells);
+        if stored == 0 {
+            continue;
+        }
+        let place = ItemPlace::BlockEntity {
+            level,
+            pos,
+            side: None,
+            slot: DIM_CHARGE_SLOT,
+        };
+        let Some(item) = place.capability(host, &mod_api::ITEM_ENERGY) else {
+            continue;
+        };
+        let room = item.capacity(host).saturating_sub(item.amount(host));
+        let asked = dim_charge_step(stored, i32::try_from(room).unwrap_or(i32::MAX));
+        if asked == 0 {
+            continue;
+        }
+        let moved = host
+            .transaction(|host, tx| -> Result<u32, ()> {
+                Ok(item.insert(host, tx, u32::try_from(asked).unwrap_or(0)))
+            })
+            .unwrap_or(0);
+        let moved = asked.min(i32::try_from(moved).unwrap_or(i32::MAX));
+        if moved <= 0 {
+            continue;
+        }
+        let before: Vec<i32> = cells.iter().map(|cell| cell.energy).collect();
+        let taken = dim_extract(&mut cells, u32::try_from(moved).unwrap_or(0));
+        if taken == 0 {
+            continue;
+        }
+        let positions = dim_members(level, pos, cells[0].network);
+        for (index, cell) in cells.iter().enumerate() {
+            if before[index] == cell.energy {
+                continue;
+            }
+            if let Some(at) = positions.get(index).copied() {
+                let _ = write_dim_cell(host, level, at, cell.energy, cell.network);
+            }
         }
     }
 }
@@ -3830,8 +3895,13 @@ const KEY_NETWORK: &str = "network";
 const NO_DIM_CELL: &str = "No RFTools Power dimensional cell there.";
 /// The card slot of the cell's container (upstream's `SLOT_CARD`).
 const DIM_CARD_SLOT: usize = 0;
-/// One slot: the card. The copy slot and the charge-item slot are not carried (recorded in notes).
-const DIM_SLOTS: usize = 1;
+/// The charge-item slot (`DimensionalCellTileEntity.SLOT_CHARGEITEM`): an energy item is charged
+/// here at 30,000 FE a tick out of the pool (upstream's `handleChargingItem`). Slot 1 is upstream's
+/// card-copy slot, which is not carried — it stays reserved and unreachable, so the charge item
+/// keeps its artefact index.
+const DIM_CHARGE_SLOT: usize = 2;
+/// Three slots: the card, the reserved card-copy slot and the charge item.
+const DIM_SLOTS: usize = 3;
 
 /// The card's channel id: upstream's `PowerCardData` record with its single int `id`.
 struct PowerCard;
@@ -4108,8 +4178,10 @@ impl ItemPart for DimCellItemPart {
 }
 
 /// A dimensional cell: it ticks to push out of its `OUTPUT` faces, registers its channel and a
-/// click reads it (or inserts a card).
-pub(crate) struct DimCellPart;
+/// click reads it (or inserts a card or a charge item).
+pub(crate) struct DimCellPart {
+    queue: Arc<Mutex<ChargeQueue>>,
+}
 
 #[mod_api::horizon_part]
 impl BlockPart for DimCellPart {
@@ -4172,6 +4244,19 @@ impl BlockEntityPart for DimCellPart {
         if let Tag::Compound(nbt) = saved {
             event.entity.nbt = nbt;
         }
+        // An item in the charge slot needs the level tick's end, where the block entity is back in
+        // the world and its item capability answers — queued regardless of any OUTPUT face, exactly
+        // as upstream calls handleChargingItem before sendOutEnergy.
+        if let Some(level) = level
+            && event
+                .entity
+                .items
+                .get(DIM_CHARGE_SLOT)
+                .is_some_and(Option::is_some)
+            && let Ok(mut queue) = self.queue.lock()
+        {
+            queue.push(level, pos);
+        }
         if !changed {
             *event.reply = BlockEntityTickReply::Unchanged;
         }
@@ -4232,15 +4317,7 @@ fn tick_dim_cell(
         return false;
     }
     let before: Vec<i32> = cells.iter().map(|cell| cell.energy).collect();
-    let mut left = u32::try_from(moved).unwrap_or(0);
-    for cell in cells.iter_mut() {
-        if left == 0 {
-            break;
-        }
-        let take = left.min(u32::try_from(cell.energy.max(0)).unwrap_or(0));
-        cell.energy -= i32::try_from(take).unwrap_or(0);
-        left -= take;
-    }
+    dim_extract(&mut cells, u32::try_from(moved).unwrap_or(0));
     let positions = dim_members(level, pos, cells[0].network);
     let mut written = false;
     for (index, cell) in cells.iter().enumerate() {
@@ -4268,12 +4345,21 @@ pub(crate) fn dim_cell_line(
     capacity: i64,
     cells: usize,
     sides: Sides,
+    charge: Option<(&str, u32, u32, bool)>,
     t: i64,
     nonce: Option<&str>,
 ) -> String {
+    let charge = match charge {
+        Some((item, count, fe, cap)) => format!(
+            "{item} x{count} ({fe} FE, cap={})",
+            if cap { "yes" } else { "no" }
+        ),
+        None => "empty".to_owned(),
+    };
     let suffix = nonce.map_or(String::new(), |nonce| format!(" nonce={nonce}"));
     format!(
-        "Dimensional Cell at {},{},{}: tier={} local={}/{} network={}/{} n={} net={} sides={} t={t}{suffix}",
+        "Dimensional Cell at {},{},{}: tier={} local={}/{} network={}/{} n={} net={} sides={} \
+         charge {charge} t={t}{suffix}",
         pos[0],
         pos[1],
         pos[2],
@@ -4299,6 +4385,30 @@ pub(crate) fn dim_cell_status_line(
         return NO_DIM_CELL.to_owned();
     };
     let cells = dim_pool(host, level, pos, None);
+    // The charge-slot item's FE is read through its own `ITEM_ENERGY` capability — the same handler
+    // the level-tick charge inserts into, so the readout is the item's component value.
+    let charge = host
+        .block_entity(level, pos)
+        .and_then(|entity| {
+            entity
+                .item_slot(&*host, DIM_CHARGE_SLOT as u32)
+                .ok()
+                .flatten()
+        })
+        .map(|stack| {
+            let item = stack.item().id(&*host).to_owned();
+            let count = stack.count();
+            let place = ItemPlace::BlockEntity {
+                level,
+                pos,
+                side: None,
+                slot: DIM_CHARGE_SLOT,
+            };
+            let handler = place.capability(&mut *host, &mod_api::ITEM_ENERGY);
+            let cap = handler.is_some();
+            let fe = handler.map_or(0, |handler| handler.amount(&mut *host));
+            (item, count, fe, cap)
+        });
     let t = level.game_time(&*host).unwrap_or(0);
     dim_cell_line(
         pos,
@@ -4307,6 +4417,9 @@ pub(crate) fn dim_cell_status_line(
         dim_capacity(&cells),
         cells.len(),
         dim_sides(&*host, level, pos),
+        charge
+            .as_ref()
+            .map(|(item, count, fe, cap)| (item.as_str(), *count, *fe, *cap)),
         t,
         nonce,
     )
@@ -4363,8 +4476,10 @@ pub(crate) fn set_dim_side(
 }
 
 /// A right click on a dimensional cell: a card with a link goes into its card slot and the cell
-/// joins that channel, an empty hand reads the cell out, anything else is refused. The channel
-/// comes only from the card's typed component — never from a chat command.
+/// joins that channel, an energy item goes into its charge slot (slot 2, upstream's
+/// `SLOT_CHARGEITEM` — asked of the item's own `ITEM_ENERGY` capability, as the generator's charge
+/// slot asks), an empty hand reads the cell out, anything else is refused. The channel comes only
+/// from the card's typed component — never from a chat command.
 pub(crate) fn dim_cell_click(
     host: &mut dyn ServerHost,
     click: &BlockClick<'_>,
@@ -4380,11 +4495,19 @@ pub(crate) fn dim_cell_click(
         return Some(InteractionResult::Success);
     };
     let refused = item_id(&*host, held);
+    let hand = ItemPlace::PlayerHand {
+        player: click.player,
+        hand: click.hand,
+    };
     if refused != POWERCELL_CARD {
+        if hand.capability(host, &mod_api::ITEM_ENERGY).is_some() {
+            insert_from_hand(host, level, click.pos, held, &hand, DIM_CHARGE_SLOT);
+            return Some(InteractionResult::Success);
+        }
         if let Some(player) = host.player(click.player) {
             let _ = player.action_bar(
                 host,
-                Text::literal(format!("{refused} is not a powercell card")),
+                Text::literal(format!("{refused} is not a powercell card or energy item")),
             );
         }
         return Some(InteractionResult::Success);
@@ -4395,10 +4518,6 @@ pub(crate) fn dim_cell_click(
             let _ = player.action_bar(host, Text::literal("the card carries no link"));
         }
         return Some(InteractionResult::Success);
-    };
-    let hand = ItemPlace::PlayerHand {
-        player: click.player,
-        hand: click.hand,
     };
     let inserted = host.transaction(|host, tx| -> Result<u32, ()> {
         let entity = host.block_entity(level, click.pos).ok_or(())?;
@@ -4460,13 +4579,15 @@ pub(crate) fn card_status_line(host: &mut dyn ServerHost, player: mod_api::Playe
     format!("Card: item={item} net={id}")
 }
 
-/// The dimensional cell's container: a single insert-only card slot reachable from every face.
+/// The dimensional cell's container: the insert-only card slot and the charge slot (in and out,
+/// upstream's generic charge slot), both reachable from every face. Slot 1 (the card-copy slot) is
+/// reserved and unreachable — that slot is not carried.
 pub(crate) fn dim_container() -> ModContainer {
     ModContainer {
         slots: DIM_SLOTS,
-        faces: std::array::from_fn(|_| vec![DIM_CARD_SLOT]),
-        inputs: vec![DIM_CARD_SLOT],
-        outputs: vec![],
+        faces: std::array::from_fn(|_| vec![DIM_CARD_SLOT, DIM_CHARGE_SLOT]),
+        inputs: vec![DIM_CARD_SLOT, DIM_CHARGE_SLOT],
+        outputs: vec![DIM_CHARGE_SLOT],
         menu: None,
     }
 }
@@ -6792,6 +6913,75 @@ mod tests {
         );
         assert_eq!(restored.energy, 250_000);
         assert_eq!(restored.network_id, 7);
+    }
+
+    #[test]
+    fn the_dim_cell_has_a_card_slot_a_reserved_copy_slot_and_a_charge_slot() {
+        let container = dim_container();
+        assert_eq!(container.slots, DIM_SLOTS, "card, copy slot, charge item");
+        assert_eq!(DIM_SLOTS, 3);
+        assert_eq!(DIM_CARD_SLOT, 0, "SLOT_CARD");
+        assert_eq!(
+            DIM_CHARGE_SLOT, 2,
+            "SLOT_CHARGEITEM keeps the artefact index; slot 1 is the card-copy slot"
+        );
+        assert_eq!(
+            container.inputs,
+            vec![DIM_CARD_SLOT, DIM_CHARGE_SLOT],
+            "the card-copy slot is reserved and unreachable"
+        );
+        assert_eq!(
+            container.outputs,
+            vec![DIM_CHARGE_SLOT],
+            "only the charge slot can be taken back (upstream's generic slot)"
+        );
+        assert_eq!(
+            container.faces,
+            std::array::from_fn(|_| vec![DIM_CARD_SLOT, DIM_CHARGE_SLOT]),
+            "automation reaches the card and charge slots from every face"
+        );
+        assert_eq!(container.menu, None, "no GUI in this slice");
+    }
+
+    #[test]
+    fn the_dim_cell_readout_names_the_charge_item_and_its_fe() {
+        let cell = DimCell {
+            tier: DimTier::Simple,
+            energy: 100_000,
+            network: 7,
+        };
+        let line = dim_cell_line(
+            [302, 101, 220],
+            &cell,
+            100_000,
+            250_000,
+            1,
+            Sides::fresh(),
+            Some(("rftoolspower:cell1", 1, 30_000, true)),
+            123,
+            Some("9"),
+        );
+        assert_eq!(
+            line,
+            "Dimensional Cell at 302,101,220: tier=simple local=100000/250000 \
+             network=100000/250000 n=1 net=7 sides=none,none,none,none,none,none \
+             charge rftoolspower:cell1 x1 (30000 FE, cap=yes) t=123 nonce=9"
+        );
+        let empty = dim_cell_line(
+            [302, 101, 220],
+            &cell,
+            100_000,
+            250_000,
+            1,
+            Sides::fresh(),
+            None,
+            124,
+            None,
+        );
+        assert!(
+            empty.contains(" charge empty t=124"),
+            "no charge item reads as empty: {empty}"
+        );
     }
 
     #[test]
