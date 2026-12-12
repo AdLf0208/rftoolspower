@@ -13,7 +13,11 @@ set -Eeuo pipefail
 CLONE=$(cd "$(dirname "$0")/../../.." && pwd)
 ROOT=$CLONE/ports
 PORT=$ROOT/rftoolspower
-PIN=0a875da
+PIN=11cd443
+# The launcher's built-in SDK base is GitHub releases, where sdk-11cd443 answers
+# 404 (missing runtime asset). launcher-game.sh reads the campaign's signed local
+# channel instead; mirror that here or native-build refuses the mod tools.
+export HORIZON_SDK_BASE=${HORIZON_SDK_BASE:-$ROOT/_shared/sdk/11cd443/channel}
 E2E_ROOT=${HORIZON_E2E_ROOT:-$HOME/.cache/horizon-e2e}
 LAUNCHER_VERSION=0.2.92
 LAUNCHER=$ROOT/_shared/bin/launcher-$LAUNCHER_VERSION/horizon-launcher
@@ -50,7 +54,7 @@ cp -a "$PORT/tools/harness-receiver/flat/big_receiver.json" \
 before=$(ls -1 "$VERSIONS" 2>/dev/null | tr '\n' ' ')
 built_json=$(env XDG_DATA_HOME="$DATA" XDG_CONFIG_HOME="$CONFIG" HOME="$HOME_DIR" \
     "$LAUNCHER" native-build "$MODSET" --instance "$INSTANCE" --trust-native-code --json 2>&1) \
-    || die "native-build of the two-mod set failed" 10
+    || { printf '%s\n' "$built_json" >&2; die "native-build of the two-mod set failed" 10; }
 # The launcher *names* the build it selected ("native-… built and selected for its instance"), and
 # that is the one matching these sources — also when it answers "Up to date (no build needed)".
 # Picking by directory age instead once exported a newer build of *older* sources (the diagnostic

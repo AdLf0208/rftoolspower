@@ -325,6 +325,16 @@ the artefact jar `rftoolspower-1.21-7.0.6.jar` (`259ebd61…`):
 The card's channel is **not** content: it is this package's typed
 `rftoolspower:powercard_data={id:N}` component, registered through `Hooks::component_types`.
 
+## Slice 15 — no content change
+
+The cell's own item payload adds no block, item, texture or data file: the store and channel ride on
+the item's vanilla `minecraft:block_entity_data`, written by the one `block_drops` branch and clamped
+by `DimCellItemPart` (code, not content). `tools/assemble_content.py --check` still re-derives the
+same **218 entries**; the packed `assets/` and `data/` are byte-identical to 0.1.13 apart from the
+version string in the manifest. The artefact's loot table copies `rftoolspower:dimensional_cell_data`
+and mcjtylib's components, none of which this package registers; as with every other machine the
+`copy_components` function is dropped and the payload is delivered by the hook instead.
+
 ## Slice 13 — no content change
 
 The endergenic's infusable factors add no block, item, texture or data file: the carrier is again the

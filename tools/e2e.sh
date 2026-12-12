@@ -238,6 +238,13 @@ if [ "$SELFTEST" = dimensionalcell ]; then
     SELFTEST_DIM=1
     SELFTEST=0
 fi
+# `SELFTEST=dimcell-drop` inverts DF: it asserts a broken linked cell's dropped item carries an
+# un-clamped store and no channel, and exits 1, so the artefact's payload/restore assertion can fail.
+SELFTEST_DIMDROP=0
+if [ "$SELFTEST" = dimcell-drop ]; then
+    SELFTEST_DIMDROP=1
+    SELFTEST=0
+fi
 CONTROL=${CONTROL:-0}
 KEEP=${KEEP:-0}
 WORLD=RFToolsPowerE2E
@@ -293,8 +300,8 @@ rm -f "$SOCK"
 
 ctl() { "$CTL" --socket "$SOCK" "$@"; }
 say() { ctl chat "/$1" >/dev/null; }
-fail() { echo "FAIL: $*" >&2; ctl logs --lines 60 >&2 || true; exit 1; }
-on_error() { echo "FAIL: line $1: '$2' exited $?" >&2; ctl logs --lines 40 >&2 || true; }
+fail() { ctl logs --lines 60 >&2 || true; echo "FAIL: $*" >&2; exit 1; }
+on_error() { local s=$?; ctl logs --lines 40 >&2 || true; echo "FAIL: line $1: '$2' exited $s" >&2; }
 trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
 
 cleanup() {
@@ -4194,9 +4201,129 @@ RESULT=$(ctl screen | jq -r '[.slots[]? | select(.slot == 200) | .item] | first 
     || fail "a dimensional cell crafted as '$RESULT' without the parent's machine_frame"
 ctl close >/dev/null 2>&1 || true
 echo "  the three cell recipes are carried as blocked(parent-absent): no machine frame, no craft"
+    # Slice 15: this helper is self-contained so SELFTEST=dimcell-drop can run it alone.
+    dimcell_drop_phases
 }
 
-if [ "$SELFTEST_DIM" = 1 ]; then
+# --- the dimensional cell's own item payload (slice 15) --------------------------------------
+# The artefact's `DimensionalCellModule` loot copies `ITEM_DIMENSIONAL_CELL_DATA`, whose
+# `DimensionalCellData` record is `{energy, totalInserted, totalExtracted, networkId}`; `getDrops`
+# writes the store into it and `setPlacedBy` restores it. This port carries the two fields that
+# change behaviour (the store and the channel) on `minecraft:block_entity_data` and clamps the store
+# to the tier on placement. A fresh band at z=220/224 keeps this leg independent of DA–DE's stores.
+dimcell_drop_phases() {
+echo "== DF: a broken linked cell carries its store and channel, and placing it restores the pool =="
+ctl command "gamemode creative" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $SX.5 101 224.5" >/dev/null
+ctl wait 30 >/dev/null
+for attempt in 1 2 3; do
+    ctl command "execute in minecraft:the_end run fill $((SX - 4)) 100 218 $((SX + 8)) 100 234 minecraft:stone" >/dev/null
+    ctl wait 6 >/dev/null
+    [ "$(block_name "$SX" 100 220)" = minecraft:stone ] && break
+    ctl wait 40 >/dev/null
+done
+[ "$(block_name "$SX" 100 220)" = minecraft:stone ] || fail "no floor under the drop-payload arena"
+ctl command "execute in minecraft:the_end run fill $((SX - 4)) 101 218 $((SX + 8)) 108 234 minecraft:air" >/dev/null
+ctl wait 8 >/dev/null
+
+dim_give_cell "$SX" 101 220
+dim_click_card "$SX" 101 220 17
+dim_give_cell "$SX" 101 224
+dim_click_card "$SX" 101 224 17
+# Seed a known store on cell A only; the pool's store is the sum of the members' own stores.
+ctl command "execute in minecraft:the_end run data merge block $SX 101 220 {energy:100000}" >/dev/null
+ctl wait 8 >/dev/null
+dim_cell_state "$SX" 101 220
+[ "$DN" = 2 ] || fail "the linked pair reads $DN members, expected 2"
+[ "$DNET" = 17 ] || fail "cell A's channel is $DNET, expected 17"
+[ "$DNETWORK" = 100000 ] || fail "the seeded pool reads $DNETWORK, expected 100,000"
+
+ctl command "gamemode survival" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl wait 6 >/dev/null
+# A survival `ctl break` is flaky here (the card in the cell's slot drops too and item entities
+# appear a variable number of ticks later), so destroy the block through the game's drop path:
+# `/setblock ... destroy` runs its loot table and fires `block_drops` deterministically.
+ctl command "execute in minecraft:the_end run setblock $SX 101 220 minecraft:air destroy" >/dev/null
+ctl wait 20 >/dev/null
+[ "$(block_name "$SX" 101 220)" = minecraft:air ] || fail "the cell at $SX,101,220 was not destroyed"
+# The card from the cell's slot is collected first, so collect until the cell itself is held, then
+# read its payload off the live held stack with `data get`.
+for attempt in 1 2 3 4 5; do
+    ctl collect 8 >/dev/null 2>&1 || true
+    ctl wait 6 >/dev/null
+    [ "$(held_count "$DIM_SIMPLE_ITEM")" != 0 ] && break
+    ctl command "execute in minecraft:the_end run tp @s $SX.5 101 220.5" >/dev/null
+    ctl wait 12 >/dev/null
+    [ "$(held_count "$DIM_SIMPLE_ITEM")" != 0 ] && break
+done
+[ "$(held_count "$DIM_SIMPLE_ITEM")" != 0 ] \
+    || fail "the broken cell item was never collected: items=$(ctl entities 12 item | jq -c .) inventory=$(ctl inventory | jq -c '{hotbar,main}')"
+DROP_LINE=$(held_item_line_for "$DIM_SIMPLE_ITEM")
+[ -n "$DROP_LINE" ] || fail "no /data get reply for the picked-up dimensional cell: $(ctl messages 8 | jq -c '.chat')"
+echo "  $DROP_LINE" >&2
+DROP=$(python3 "$PORT/tools/parse_dimdrop.py" "$DROP_LINE" 100000 17 rftoolspower:dimensionalcell_block_entity) || true
+DD=$(printf '%s\n' "$DROP" | sed -e 's/^ok=/DD_OK=/' -e 's/^component=/DD_COMPONENT=/' -e 's/^energy=/DD_ENERGY=/' -e 's/^network=/DD_NETWORK=/')
+eval "$DD"
+[ "${DD_OK:-0}" = 1 ] \
+    || fail "the dropped cell does not carry energy=100000 network=17 on its own type: $DROP_LINE"
+echo "  the broken cell's item carries energy=$DD_ENERGY network=$DD_NETWORK"
+if [ "$SELFTEST_DIMDROP" = 1 ]; then
+    # The inversion: assert the artefact's data-copy path did *not* run — an un-clamped store and
+    # no channel. The real 100000/17 makes this fail, so the payload assertion can fail.
+    [ "$DD_ENERGY" = 999999 ] && [ "$DD_NETWORK" = -1 ] \
+        || fail "selftest: the drop carries energy=$DD_ENERGY network=$DD_NETWORK (artefact: 100000/17), so asserting an un-clamped, unlinked store fails — the assertion is alive"
+fi
+
+# Four blocks from its partner at z=224, the placed item restores the shared pool and the link.
+place_held "$SX" 101 220 "$DIM_SIMPLE_ITEM"
+dim_cell_state "$SX" 101 220
+[ "$DN" = 2 ] || fail "the placed-back cell reads $DN members, expected 2"
+[ "$DNET" = 17 ] || fail "the placed-back cell's channel is $DNET, expected 17"
+[ "$DNETWORK" = 100000 ] || fail "the restored pool reads $DNETWORK, expected the same 100,000"
+dim_cell_state "$SX" 101 224
+[ "$DN" = 2 ] && [ "$DNET" = 17 ] && [ "$DNETWORK" = 100000 ] \
+    || fail "the partner did not see the restored pool: n=$DN net=$DNET network=$DNETWORK"
+echo "  placed four blocks from its partner: n=2 net=17 with the same 100,000 FE pool at both ends"
+
+echo "== DG: a doctored store above 250,000 clamps on placement, keeping the channel =="
+ctl command "gamemode creative" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl command "give @s $DIM_SIMPLE_ITEM[minecraft:block_entity_data={id:\"rftoolspower:dimensionalcell_block_entity\",energy:999999,network:17}]" >/dev/null
+ctl wait 8 >/dev/null
+place_held "$SX" 101 228 "$DIM_SIMPLE_ITEM"
+dim_cell_state "$SX" 101 228
+[ "$DLOCAL" = 250000 ] \
+    || fail "a doctored 999,999 FE item placed as $DLOCAL, expected the simple tier's clamp 250,000"
+[ "$DNET" = 17 ] || fail "the clamp lost the channel: net=$DNET, expected 17"
+echo "  a 999,999 FE item clamps to local=250,000 and still reads net=17"
+
+echo "== DH: a fresh unlinked cell's drop carries no payload (the differential) =="
+dim_give_cell "$SX" 101 232
+ctl command "gamemode survival" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl wait 6 >/dev/null
+ctl command "execute in minecraft:the_end run setblock $SX 101 232 minecraft:air destroy" >/dev/null
+ctl wait 20 >/dev/null
+pick_up_item "$SX" 101 232 "$DIM_SIMPLE_ITEM"
+FRESH_LINE=$(held_item_line_for "$DIM_SIMPLE_ITEM")
+DROP=$(python3 "$PORT/tools/parse_dimdrop.py" "$FRESH_LINE" none) || true
+DH=$(printf '%s\n' "$DROP" | sed -e 's/^ok=/DH_OK=/' -e 's/^component=/DH_COMPONENT=/')
+eval "$DH"
+[ "${DH_OK:-0}" = 1 ] \
+    || fail "a fresh unlinked cell's drop carried a payload: $FRESH_LINE"
+echo "  a fresh unlinked cell drops no store and no channel — the payload is not vacuous"
+ctl command "gamemode creative" >/dev/null
+ctl wait 4 >/dev/null
+}
+
+if [ "${DIMDROP_ONLY:-0}" = 1 ]; then
+    dimcell_drop_phases
+elif [ "$SELFTEST_DIMDROP" = 1 ]; then
+    dimcell_drop_phases
+    fail "selftest: the dimcell-drop inversion did not fail"
+elif [ "$SELFTEST_DIM" = 1 ]; then
     dimensionalcell_phases
     fail "selftest: the dimensionalcell inversion did not fail"
 elif [ "$SELFTEST_ENDERFACTOR" = 1 ]; then

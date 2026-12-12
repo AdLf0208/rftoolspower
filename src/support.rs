@@ -13,27 +13,27 @@ use mod_api::{
     BlockEntityTickReply, BlockEntityTicksEvent, BlockPart, BlockSide, BlockSignalEvent,
     BlockState, Command, CommandArgumentValue, Component, ComponentId, Compound, Direction, ENERGY,
     EnergyHandler, Flow, Host, HostSide, HostTransaction, Identifier, InteractionResult,
-    IsSignalSourceEvent, ItemComponentHandler, ItemPart, ItemPlace, ItemResource, ItemStack,
-    LevelHost, LevelRef, LevelSide, LevelTickPostEvent, ModContainer, ModEnergyBuffer,
-    NeighbourUpdate, OnBlockPlacedByEvent, Registrar, RegistrationContext, RightClickBlockEvent,
-    RunModCommandEvent, ServerHost, StateForPlacementEvent, Tag, Text, Transaction, UseItemOnEvent,
-    UseWithoutItemEvent,
+    IsSignalSourceEvent, ItemComponentHandler, ItemDrop, ItemKey, ItemPart, ItemPlace,
+    ItemResource, ItemStack, LevelHost, LevelRef, LevelSide, LevelTickPostEvent, ModContainer,
+    ModEnergyBuffer, NeighbourUpdate, OnBlockPlacedByEvent, Registrar, RegistrationContext,
+    RightClickBlockEvent, RunModCommandEvent, ServerHost, StateForPlacementEvent, Tag, Text,
+    Transaction, UseItemOnEvent, UseWithoutItemEvent,
 };
 
 use crate::runtime::{
     AGITATOR_CAPACITY, AGITATOR_INSERT_PER_TICK, AGITATOR_OUTPUTS, AGITATOR_SLOTS,
     AGITATOR_USE_PER_TICK, Agitator, BLAZING_CAPACITY, BLAZING_SLOTS, Blazing, BlazingSlot,
-    CAPACITY, Catalyst, Cell, DimCell, DimTier, ENDERGENIC_CAPACITY, EXTRACT_PER_TICK,
-    EnderMonitor, Endergenic, FIRST_POWER_OBSERVE_TICKS, Fuel, Generator, HOLDING, IDLE,
-    INFUSER_CAPACITY, INFUSER_CATALYST, INFUSER_COUNTER_START, INFUSER_INPUT,
+    CAPACITY, Catalyst, Cell, DimCell, DimCellPayload, DimTier, ENDERGENIC_CAPACITY,
+    EXTRACT_PER_TICK, EnderMonitor, Endergenic, FIRST_POWER_OBSERVE_TICKS, Fuel, Generator,
+    HOLDING, IDLE, INFUSER_CAPACITY, INFUSER_CATALYST, INFUSER_COUNTER_START, INFUSER_INPUT,
     INFUSER_INSERT_PER_TICK, INFUSER_OUTPUT, INFUSER_SLOTS, INJECTOR_SLOTS, Infuser, Loss,
     MAX_DISTANCE, MAX_INFUSE, MONITOR_SIGNAL, Monitor, MonitorMode, NETWORK_MAX, OBSERVE_TICKS,
     PEARL, PowerLevel, Pulse, ROD_START_STEPS, Rod, RodSlot, SideMode, Sides, Tier, as_capability,
     capacity as network_capacity, charge_step, clamp_agitator, clamp_blazing, clamp_endergenic,
-    clamp_energy, clamp_infuser, clamped_energy, dim_capacity, dim_card_network, dim_receive,
-    dim_stored, generator_rf_per_tick, infused_factor, network_valid, pearl_lost,
-    receive as network_receive, restored, rf_per_tick, rising_edge, send_amount,
-    stored as network_stored, take as network_take,
+    clamp_energy, clamp_infuser, clamped_energy, dim_capacity, dim_card_network, dim_drop_payload,
+    dim_receive, dim_restore_payload, dim_stored, generator_rf_per_tick, infused_factor,
+    network_valid, pearl_lost, receive as network_receive, restored, rf_per_tick, rising_edge,
+    send_amount, stored as network_stored, take as network_take,
 };
 
 /// The generator block; the block entity type carries its own path.
@@ -1989,6 +1989,40 @@ pub(crate) fn on_block_drops(level: &dyn LevelHost, event: &mut BlockDropsEvent<
         let mut payload = Compound::new();
         payload.insert(KEY_ENERGY.into(), Tag::Int(cell.energy));
         entity_data_patch(&payload, cell_type_id(tier))
+    } else if let Some(tier) = DimTier::of_block(block) {
+        // Upstream's `DimensionalCellModule` loot copies `ITEM_DIMENSIONAL_CELL_DATA` (the
+        // `DimensionalCellData` record `{energy, totalInserted, totalExtracted, networkId}`) and
+        // `getDrops` writes the store into it. The two lifetime counters are statistics; the two
+        // fields that change behaviour are the store and the channel, so this port carries those on
+        // `minecraft:block_entity_data`, tagged with the cell's own block entity type.
+        let Some(patch) = dim_drop_compound(tier, &Tag::Compound(saved.clone())) else {
+            return Flow::Continue;
+        };
+        // At this pin a broken dimensional cell's loot table is not applied: a fresh cell breaks
+        // with only its card's container drop and no cell item, while `/loot spawn` of the same
+        // table produces one (measured 2026-11-24). Restore the missing block drop here — the hook
+        // contract explicitly allows adding drops — so the item its store rides on really drops.
+        if let Some(key) = DIM_ITEM_KEYS
+            .lock()
+            .expect("dimensional cell item keys lock poisoned")
+            .get(block)
+            .copied()
+            && !event.drops.iter().any(|drop| drop.stack.item() == key)
+        {
+            let mut stack = ItemStack::of(key);
+            let _ = stack.apply_components(&patch);
+            event.drops.push(ItemDrop::new(
+                stack,
+                [
+                    event.pos.x as f64 + 0.5,
+                    event.pos.y as f64 + 0.5,
+                    event.pos.z as f64 + 0.5,
+                ],
+                [0.0, 0.0, 0.0],
+                0,
+            ));
+        }
+        patch
     } else if block == GENERATOR {
         if !crate::runtime::carried(&read_generator(&Tag::Compound(saved.clone()))) {
             return Flow::Continue;
@@ -3776,6 +3810,16 @@ const DIM_ADVANCED: &str = "rftoolspower:dimensionalcell_advanced";
 const DIM_CREATIVE: &str = "rftoolspower:dimensionalcell_creative";
 /// One block entity type serves all four blocks: the tier is read from the block's id.
 const DIM_TYPE: &str = "dimensionalcell_block_entity";
+/// The four cell items, resolved once at registration. `block_drops` runs with a read-only
+/// [`LevelHost`], which cannot name an item, so the item key is kept from registration — the same
+/// pattern `actuallyadditions` uses. At this pin a broken dimensional cell's loot table is not
+/// applied (measured 2026-11-24: a fresh cell breaks with no cell-item drop, while `/loot spawn`
+/// of the same table produces one), so this branch also restores the missing drop itself.
+static DIM_ITEM_KEYS: LazyLock<Mutex<HashMap<String, ItemKey>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// The type's registry id: `minecraft:block_entity_data` on a broken cell's item names it, exactly
+/// as the other machines' drop payloads name theirs.
+const DIM_TYPE_ID: &str = "rftoolspower:dimensionalcell_block_entity";
 /// The card's own item (`DimensionalCellModule.POWERCELL_CARD`), carried as content.
 const POWERCELL_CARD: &str = "rftoolspower:powercell_card";
 /// The card's typed component (`DimensionalCellModule.ITEM_POWERCARD_DATA`, `PowerCardData`).
@@ -3880,6 +3924,24 @@ fn dim_cell_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Opt
 /// One cell's store clamped to its own tier's capacity.
 fn clamped_dim_energy(tier: DimTier, energy: i32) -> i32 {
     energy.clamp(0, tier.capacity())
+}
+
+/// The `minecraft:block_entity_data` compound a broken dimensional cell writes onto its item:
+/// the artefact's `energy` and `networkId` fields (this port's `network` saved key), tagged with
+/// the cell's block entity type. A fresh, unlinked cell has nothing to carry.
+fn dim_drop_compound(tier: DimTier, saved: &Tag) -> Option<Compound> {
+    let payload = dim_drop_payload(&DimCell {
+        tier,
+        energy: int(saved, KEY_ENERGY),
+        network: int_or(saved, KEY_NETWORK, -1),
+    });
+    if payload.energy == 0 && payload.network_id == -1 {
+        return None;
+    }
+    let mut compound = Compound::new();
+    compound.insert(KEY_ENERGY.into(), Tag::Int(payload.energy));
+    compound.insert(KEY_NETWORK.into(), Tag::Int(payload.network_id));
+    Some(entity_data_patch(&compound, DIM_TYPE_ID))
 }
 
 /// Write a cell's store and channel back, keeping the block entity type's id.
@@ -4003,10 +4065,15 @@ fn declare_dim_cell(r: &mut dyn Registrar, block_id: &str) {
         entity.map(|_| Box::new(DimEnergy { at }) as Box<dyn EnergyHandler>)
     });
     let item = r.item_key(block_id);
+    DIM_ITEM_KEYS
+        .lock()
+        .expect("dimensional cell item keys lock poisoned")
+        .insert(block_id.to_owned(), item);
     r.item_part(item, DimCellItemPart);
 }
 
-/// A placed dimensional cell clamps the store a `block_entity_data` item carried to its own tier.
+/// A placed dimensional cell restores the store and channel a `block_entity_data` item carried,
+/// clamping the store to its own tier (upstream's `setPlacedBy` plus the network's insert clamp).
 pub(crate) struct DimCellItemPart;
 
 #[mod_api::horizon_part]
@@ -4026,11 +4093,17 @@ impl ItemPart for DimCellItemPart {
         let Some(cell) = dim_cell_at(host, level, event.pos) else {
             return;
         };
-        let energy = clamped_dim_energy(tier, cell.energy);
-        if energy == cell.energy {
+        let restored = dim_restore_payload(
+            DimCellPayload {
+                energy: cell.energy,
+                network_id: cell.network,
+            },
+            tier.capacity(),
+        );
+        if restored.energy == cell.energy && restored.network_id == cell.network {
             return;
         }
-        let _ = write_dim_cell(host, level, event.pos, energy, cell.network);
+        let _ = write_dim_cell(host, level, event.pos, restored.energy, restored.network_id);
     }
 }
 
@@ -6684,6 +6757,41 @@ mod tests {
             CELL3_TYPE_ID,
             "a tier-3 cell's item names its own block entity type, not the tier-2 one"
         );
+    }
+
+    #[test]
+    fn a_broken_dim_cell_carries_its_store_and_channel_on_its_own_type() {
+        let mut saved_compound = Compound::new();
+        saved_compound.insert(KEY_ENERGY.into(), Tag::Int(100_000));
+        saved_compound.insert(KEY_NETWORK.into(), Tag::Int(7));
+        let saved = Tag::Compound(saved_compound);
+        let patch = dim_drop_compound(DimTier::Simple, &saved)
+            .expect("a charged linked cell has a payload to carry");
+        let patch = Tag::Compound(patch);
+        let Some(Tag::Compound(data)) = patch.get(BLOCK_ENTITY_DATA) else {
+            panic!("the patch names the vanilla component");
+        };
+        let data = Tag::Compound(data.clone());
+        assert_eq!(
+            data.get("id"),
+            Some(&Tag::String(DIM_TYPE_ID.into())),
+            "the payload names the dimensional cell's block entity type"
+        );
+        assert_eq!(data.get(KEY_ENERGY), Some(&Tag::Int(100_000)));
+        assert_eq!(data.get(KEY_NETWORK), Some(&Tag::Int(7)));
+        // A fresh, unlinked cell has nothing worth carrying.
+        let fresh = Tag::Compound(Compound::new());
+        assert!(dim_drop_compound(DimTier::Simple, &fresh).is_none());
+        // Placing a doctored item clamps the store to the tier but keeps the channel.
+        let restored = dim_restore_payload(
+            DimCellPayload {
+                energy: 999_999,
+                network_id: 7,
+            },
+            DimTier::Simple.capacity(),
+        );
+        assert_eq!(restored.energy, 250_000);
+        assert_eq!(restored.network_id, 7);
     }
 
     #[test]

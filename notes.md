@@ -5,8 +5,16 @@
 # infusable upgrade factor; slice 13: the endergenic generator's infusable factors; slice 14: the
 # dimensional cell)
 
-> **Current state (2026-11-24): slice 14, package 0.1.13 at pin
-> `0a875da91dbb0fdcb7ba8c42c11341aa229af51a` / mixins `e59da909…`.** Slice 14 adds the
+> **Current state (2026-12-12): licence fix + recut, package 0.1.15 at pin
+> `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` / mixins `e59da909…`** (PR #1831 item 3:
+> upstream RFToolsPower's 2018 MIT text now rides verbatim in LICENSE beside
+> RFToolsBase's 2019 text and the port's 2026 line; see the licence-fix section
+> before Gaps). The paragraph below is the slice-15 state it supersedes:
+> slice 15, package 0.1.14 at pin `0a875da…`. Slice 15 adds the
+> **dimensional cell's own item payload**: the store and its card channel ride on a broken cell's
+> dropped item and are restored when it is placed, clamped to the tier's capacity; the cell-item
+> drop itself is restored in `block_drops` because this pin does not apply the block's loot table
+> on a break (measured). Slice 14 adds the
 > **dimensional cell**: four tiers (250,000 / 1,000,000 / 4,000,000 FE, 1,250 / 5,000 / 20,000 FE a
 > side), six face modes and a typed `rftoolspower:powercard_data` channel on the artefact's
 > powercell card that links cells at any distance into one shared store. Slice 11 adds the coal
@@ -64,10 +72,14 @@ clean-room rewrite. What was read and the numbers extracted: [`FINDINGS.md`](FIN
 
 **Licence: MIT → rank 0 (permissive).** The jar's `neoforge.mods.toml` declares
 `license="MIT License https://github.com/McJtyMods/RFToolsPower/blob/1.21_neo/LICENCE"`, read with
-`python3 ports/tools/audit_licences.py --mod rftoolspower --fetch` → `AUDITED`. The text is kept in
-[`LICENSE`](LICENSE); the base textures this package carries are from the **rftoolsbase** jar, also
-MIT (`5195ba53…4b00`), and the provenance is in [`LICENSE-NOTICE.md`](LICENSE-NOTICE.md) and
-[`CONTENT.md`](CONTENT.md). Publishable as a first publication under MIT with this source, subject
+`python3 ports/tools/audit_licences.py --mod rftoolspower --fetch` → `AUDITED`. Upstream's own
+`LICENSE` file at the jar's commit `e44463ca…` is the 2018 MIT text (blank holder line), preserved
+verbatim as the first block of [`LICENSE`](LICENSE) since the 2026-12-12 licence fix; the second
+block is RFToolsBase's 2019 text for the carried base textures, and the third is this port's 2026
+line. The base textures this package carries are from the **rftoolsbase** jar, also
+MIT (`5195ba53…4b00`), and the provenance (fetch URLs and commits for both upstream texts) is in
+[`LICENSE-NOTICE.md`](LICENSE-NOTICE.md) and [`CONTENT.md`](CONTENT.md), pinned by
+`tools/check-license.py`. Publishable as a first publication under MIT with this source, subject
 to the campaign's maintainer approval (ARCHITECTURE.md §8).
 
 Status: **ported-partial** — the coal generator (A–M), the power monitor plus the generator's
@@ -2100,7 +2112,195 @@ generator (and that no dimensional cell item exists there).
 | the unlinked differential | tested (DB/DC: the z=212 cell stays `n=1`, `net=-1`, `0/250,000` and 0 FE) |
 | the card's plain recipe | tested (DE: crafted once, ingredients consumed) |
 | the three cell recipes | `blocked(parent-absent)` (DE: no `rftoolsbase:machine_frame` / `infused_diamond` in this build) |
-| the cell's store on a broken item, the GUI and the renderer | not ported (gap 11's next slice; the GUI/renderer are client tier) |
+| the cell's store and channel on a broken item | tested (slice 15, DF/DG/DH) |
+| the cell's GUI and renderer | not ported (client tier; gap 11) |
+
+## Slice 15 — the dimensional cell's own item payload (package 0.1.14)
+
+Gap line it comes from: gap 11's tail and slice 14's coverage row *"the cell's store on a broken
+item … not ported"*. Class **content**, tier **machines**: one more `block_drops` branch and the
+existing `DimCellItemPart` clamp — no new block, hook, GUI or renderer.
+
+### The artefact's loot/data-copy path, read first (`1.21_neo` @ `e44463ca`)
+
+- `data/DimensionalCellData.java:9-16` — the component record is
+  `{energy: int, totalInserted: long, totalExtracted: long, networkId: int}`, with codec fields
+  named exactly `energy`, `totalInserted`, `totalExtracted`, `networkId`; `-1` is unlinked.
+- `DimensionalCellModule.java:73,114-141` — `ITEM_DIMENSIONAL_CELL_DATA` is registered as
+  `rftoolspower:dimensional_cell_data`, and each cell's loot config calls
+  `.standardLoot(Registration.ITEM_INFUSABLE.get(), ITEM_DIMENSIONAL_CELL_DATA.get())`; the jar's
+  `loot_table/blocks/dimensionalcell_simple.json` copies `mcjtylib:item_energy`,
+  `mcjtylib:item_inventory`, `mcjtylib:infusable` and `rftoolspower:dimensional_cell_data`.
+- `blocks/DimensionalCellBlock.java:106-107,142-155,193-211` — `getComponentsToPreserve` names the
+  same component; `getDrops` writes the network's per-block store into it; `setPlacedBy` restores
+  the channel's energy on placement.
+- `blocks/DimensionalCellTileEntity.java:223-236` — `applyImplicitComponents` reads the component
+  from the placed item's stack; `receiveEnergyLocal` (`:482-487`) clamps an insert to
+  `min(capacity − energy, maxReceive)`, and `DimensionalCellNetwork.receiveEnergy` (`:307-313`)
+  caps the channel's int. This port's equivalent is the per-tier clamp already in
+  `DimCellItemPart`: `energy.clamp(0, tier.capacity())`.
+
+The two lifetime counters (`totalInserted`/`totalExtracted`) are statistics upstream never reads
+back on placement; the port carries the two fields that change behaviour — `energy` and
+`networkId` — on `minecraft:block_entity_data` (saved keys `energy` and `network`), tagged with the
+cell's own block entity type id.
+
+### Red → green (unit, verbatim)
+
+`ports/_shared/evidence/rftoolspower/red-dimcell-drop.log`: `test result: FAILED. 171 passed;
+4 failed`, each `not yet implemented: dim_drop_payload / dim_restore_payload is not written yet`
+(the four tests: a linked cell carries store+channel, an unlinked one carries its store with no
+channel, a doctored 999,999 clamps to 250,000 while keeping the channel, and the round trip).
+Green: **176 passed; 0 failed** (`sdk-test.log`, regenerated after the final build, naming
+`8f6e79b2…` / 233,228 B), with a fifth support test pinning the exact drop payload/type id.
+
+### A platform defect fixed (not an upstream one)
+
+At this pin a broken dimensional cell's loot-table drop is not applied: a fresh cell breaks with
+only its card's container drop and no cell item, while `/loot spawn` of the same table produces the
+item. The `block_drops` branch therefore restores the missing block drop itself (`ItemDrop::new`
+with the patched stack) when the game produced none for the cell's item key, resolved once at
+registration — the pattern `actuallyadditions` uses. The hook contract explicitly allows adding
+drops. Measured in the leg: before the fix the break produced no cell item at all; after it the
+item carries `energy=100000 network=17`. The e2e destroys the cell with `/setblock … destroy`
+rather than `ctl break`, both because that path is deterministic and because `ctl break` here is
+flaky (the card drops first and item entities appear a variable number of ticks later).
+
+### In game (evidence under `../_shared/evidence/rftoolspower-e2e/`)
+
+Built with the launcher at the pin: `Compiling rftoolspower (1 of 1)`, single
+`native-0a875da-c41d0e7ccce8`, two-mod `native-0a875da-eabccb0457c5` (`native-mods.json` names
+**0.1.14** for this port and 0.1.0 for `rfpowerharness`).
+
+| log | verdict |
+|---|---|
+| `e2e-dimcell-drop.log` | **PASS**, `EXIT:0` (A–BS, BT–BW, DA–DE, DF–DH), `PACKAGE … sha256=8f6e79b2… bytes=233228` |
+| `e2e-dimcell-drop-selftest.log` | `FAIL: selftest: the drop carries energy=100000 network=17 (artefact: 100000/17), so asserting an un-clamped, unlinked store fails — the assertion is alive`, `EXIT:1` |
+| `e2e-dimcell-drop-control.log` | `FAIL: ctl place at 302,101,0 failed: {"error":"no rftoolspower:coalgenerator in the inventory"}`, `EXIT:1` |
+
+`check-e2e-logs.py rftoolspower-e2e --strict` → `logs=44 ok=44 missing-exit=0 bad-exit=0`.
+
+| phase | what it asserts (observed) |
+|---|---|
+| DF | a card-linked (net=17) simple cell seeded to 100,000 FE, destroyed four blocks from its partner, drops an item whose `minecraft:block_entity_data` reads `energy=100000 network=17` on the cell's own type; placing that item back at z=220 reads `tier=simple local=100000/250000 network=100000/500000 n=2 net=17` at **both** ends, and the partner's store is the same 100,000 |
+| DG | an item doctored to `energy:999999,network:17` places as `local=250000` (the tier's clamp) and still reads `net=17` |
+| DH | a fresh unlinked cell's drop carries no `block_entity_data` at all — the payload is not vacuous |
+
+Counterfactual: `SELFTEST=dimcell-drop` inverts DF's parsed drop (asserting 999,999 / −1) and ends
+`EXIT:1`, so the payload assertion can fail; DH is DF's differential and DG's clamp is pinned by
+the unit test. The control leg proves a fresh game has no such cell item.
+
+## Licence fix + recut to pin 11cd443 (2026-12-12, package 0.1.15) — PR #1831 item 3
+
+Review verdict (levzzz on PR #1831): the LICENSE and LICENSE-NOTICE.md in 0.1.8 to 0.1.13 carried
+`Copyright (c) 2019 McJtyMods` citing the 1.21_neo LICENCE path, instead of preserving upstream
+McJtyMods/RFToolsPower's 2018 MIT LICENSE verbatim alongside the RFToolsBase notice and the port
+notice. The icon on the branch already matched main (orchestrator-verified; untouched here, no
+registry entry touched in this slice).
+
+Root cause, measured from the artefacts: RFToolsPower's own LICENSE file is the 2018 text with a
+blank holder line. The 2019 McJtyMods line belongs to RFToolsBase, whose three base textures this
+package carries. The pre-fix package stacked the 2019 line and the port's 2026 line over one MIT
+body and presented that as RFToolsPower's text, and LICENSE-NOTICE.md said the same. Evidence:
+`../_shared/evidence/rftoolspower/repin-11cd443/license-upstream-fetch.log`, with the two fetched
+texts saved beside it as `upstream-RFToolsPower-LICENSE.txt` and
+`upstream-RFToolsBase-LICENSE.txt`.
+
+Upstream texts as fetched:
+
+| notice | source URL | commit | bytes | SHA-256 |
+|---|---|---|---:|---|
+| RFToolsPower LICENSE (2018, blank holder) | https://raw.githubusercontent.com/McJtyMods/RFToolsPower/e44463cacddb85155839373b42d39bc705d618c0/LICENSE | e44463cacddb85155839373b42d39bc705d618c0 (branch 1.21_neo, the jar 1.21-7.0.6 commit; byte-identical on master and on the 1.21_neo head 407c002a) | 1057 | 83e4dd21429a91fb7cea67a476032a9641425e5355df2e0f589a738b6ec9fd2c |
+| RFToolsBase LICENSE (2019 McJtyMods) | https://raw.githubusercontent.com/McJtyMods/RFToolsBase/408846717a6a3b46943e3a8bbdfea4d020ceb94e/LICENSE | 408846717a6a3b46943e3a8bbdfea4d020ceb94e (branch 1.21_neo head; byte-identical on master) | 1066 | 83f99731fc6b609f7ce3cbd0ecddc771e3dfce39485bd2af525ab15232f3eab5 |
+
+The two texts differ only in the copyright line (2018 blank against 2019 McJtyMods). The jar
+declarations agree with the pairing: the RFToolsPower jar (sha256 259ebd61…) declares the
+1.21_neo LICENCE URL in its neoforge.mods.toml, and the RFToolsBase jar (sha256 5195ba53…)
+declares the same form; neither jar carries a licence file of its own.
+
+Verdict per file:
+
+| file | verdict |
+|---|---|
+| `LICENSE` | fixed: three labelled blocks — RFToolsPower 2018 verbatim (contiguous, trailing space on the holder line preserved), RFToolsBase 2019 verbatim, then the port authors' 2026 MIT block. No existing accurate notice deleted: the 2019 line and the 2026 line both remain, now attributed to their own mods. |
+| `LICENSE-NOTICE.md` | fixed: cites both fetch URLs and commits above, names the 2018 line as RFToolsPower's, attributes 2019 to RFToolsBase, and records the correction. The accurate art and code provenance paragraphs are kept. |
+| `README.md` (packed) | licence sentence updated to name the three blocks and point at the NOTICE for URLs and commits. |
+| `tools/check-license.py` (new, not packed) | package-content check: asserts both upstream blocks verbatim-contiguous in LICENSE, the port line present, and the NOTICE provenance — against the tree and against a built `.hmod`. |
+| `horizon-mod.toml`, `Cargo.toml` | recut only: version 0.1.14 to 0.1.15, native horizon pin 0a875da to 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be (repin-port.sh, dry-run then apply; logs in the repin evidence dir). |
+| `tools/build-e2e-game.sh`, `tools/gates.sh`, `tools/harness-receiver/flat/horizon-mod.toml.in` | harness pin updates only (see traps below); no product code touched. |
+| `src/runtime.rs`, `src/lib.rs`, `src/support.rs` | unchanged: runtime sha256 25ddca0ac633ab5cdae73961e6b557854ed9c271c04bfa1352683a671657bb6a before and after, and verify-sdk-package confirms the packed runtime is byte-identical to the tree. |
+
+TDD red to green: `tools/check-license.py` was written first and run against the pre-fix tree and
+the delivered 0.1.14 package — 14 assertions failed (both upstream blocks absent as labelled
+verbatim blocks, no URL or commit cited, 2019 attributed to Power), log
+`license-red.log` in the repin evidence dir, exit 1. After the licence edits the same script
+passes on the tree and on the built 0.1.15 package (`license-check-package.log`, PASS + EXIT:0).
+
+Recut ladder (every compile gate through build-slot.sh; logs in
+`../_shared/evidence/rftoolspower/repin-11cd443/`):
+
+| step | exit | evidence |
+|---|---|---|
+| `cargo test --offline` | 0 | `sdk-test.log`: 176 passed, 0 failed; regenerated after the final build so its PACKAGE line names the final bytes |
+| `cargo clippy --all-targets --offline -- -D warnings` | 0 | `sdk-clippy.log`: 0 warnings |
+| `cargo fmt --check` | 0 | `sdk-fmt.log`: clean |
+| `cargo horizon-mod build` twice | 0, 0 | `sdk-build-1.log`, `sdk-build-2.log`: byte-identical (cmp), no packed Cargo.lock |
+| `cargo horizon-mod check` | 0 | `sdk-check.log`: 0.1.15, format native-1/11cd4438…/e59da909…, 234140 bytes, sha256 96c8cc3c… |
+| `cargo horizon-mod fits --build 11cd4438…` | 0 | `sdk-fits.log`: 11cd443 made for (run local in a slot with HORIZON_SDK_BASE pointed at the signed channel, since the release assets answer 404) |
+| `verify-sdk-package.py rftoolspower` | 0 | `sdk-verify.log`: 1/1, package matches the tree, runtime byte-identical, R9 clean |
+| licence check on the package | 0 | `license-check-package.log`: PASS |
+
+In game at 11cd443 (launcher-built two-mod game `native-11cd443-d537c60822bb` carrying
+rftoolspower 0.1.15 and the harness receiver 0.1.0, nothing left out; logs in the repin evidence
+dir and copied to `../_shared/evidence/rftoolspower-e2e/` as e2e-license logs; every leg's PACKAGE
+line names sha256 96c8cc3c… at 234140 bytes):
+
+| log | verdict |
+|---|---|
+| `e2e-license.log` | PASS, EXIT:0 — the whole prior port at the new pin (phases A to DH: coal generator 60 FE a tick over 48 burn ticks at +2880, monitor levels 3/1/0, cell INPUT 250 a tick, endergenic 300 FE at mode 1 infused, blazing, agitator, infuser, cell3, charge slot, factors, dimensional cells and the DF/DG/DH drop payloads, all parsed from ctl replies) |
+| `e2e-license-selftest.log` | FAIL: selftest: the drop carries energy=100000 network=17 (artefact: 100000/17), so asserting an un-clamped, unlinked store fails — the assertion is alive, EXIT:1 |
+| `e2e-license-control.log` | FAIL: ctl place at 302,101,0 failed: no rftoolspower:coalgenerator in the inventory, EXIT:1 (the unmodded Nightly) |
+
+Headless run, no screenshot taken: there is no rendered frame to inspect and no visual claim is
+made; every assertion above is a parsed ctl value with the differential and counterfactual legs
+beside it.
+
+Harness traps this slice cost, all fixed in the port's own tools (not product code):
+
+1. The remote slot runner runs gates with the port dir as its cwd, so a campaign-root-relative
+   gates path fails there with exit 127 (first ladder attempt, discarded). The wrapper resolves
+   the path either way; the corrected runs are the logs above.
+2. `tools/build-e2e-game.sh` called the launcher without HORIZON_SDK_BASE, so native-build fell
+   back to GitHub releases where sdk-11cd443 answers 404 (missing runtime asset). It now exports
+   the campaign signed channel by default like launcher-game.sh does, and prints the launcher
+   output when native-build fails instead of swallowing it. The single-mod launcher build needed
+   no such fix (launcher-game.sh already sets it).
+3. `tools/e2e.sh` printed its FAIL verdict before dumping 60 lines of game log, which pushed the
+   verdict out of the last-12-lines window the slice gate reads (the historical logs have the
+   same shape; the gate had simply never been run on this port). `fail()` and the error trap now
+   dump the log first and print the verdict last; both FAIL legs were regenerated genuinely with
+   the fixed harness (same verdict texts, verdict now 4 lines from the end). The PASS leg is
+   unaffected (it never calls fail()) and its log stands as first run.
+
+### Changelog for 0.1.15
+
+> Licence fix for PR #1831 item 3 plus a recut at pin 11cd443. LICENSE now preserves upstream
+> RFToolsPower's own 2018 MIT text verbatim as its first block, beside RFToolsBase's 2019 MIT
+> text for the three carried base textures and this port's 2026 line; LICENSE-NOTICE.md cites
+> the fetch URL and commit for each upstream text and records the correction (the 2019 line was
+> RFToolsBase's, not RFToolsPower's). No behaviour change: runtime.rs byte-identical. Version
+> 0.1.15.
+
+### Artifact (0.1.15)
+
+| File | Size | SHA-256 | Entries |
+|---|---:|---|---:|
+| `rftoolspower.hmod` (port root) | 234,140 B | `96c8cc3c133b8e107c6d1da4579c10435dde028f1240216dea1cb033c6b24d33` | 194 |
+
+Built twice with Cargo.lock removed before each (cmp identical), no packed Cargo.lock, check and
+fits green at pin 11cd443, verify-sdk-package 1/1, licence check green on the packed LICENSE and
+LICENSE-NOTICE.md, and all three in-game legs ran on these bytes. The 0.1.14 artifact was
+233,228 B at the retired 0a875da pin.
 
 ## Gaps (the rest of the mod)
 
@@ -2282,7 +2482,41 @@ generator (and that no dimensional cell item exists there).
 | the smart wrench, the GUI, the powercell card | not ported (gap 9) |
 | the connected-cell `upper`/`lower` models and the animated glow | not ported (the documented simplification) |
 
-Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review (slices 1–14; slice 14 kept the tier capacities/rates and the card-link rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]`, named the channel registry type instead of silencing `clippy::type_complexity`, and re-read the package sha in every gate log; slice 13 kept the two endergenic float rules in `runtime.rs` as pure functions tested red-first, carried the artefact's single-precision truncating casts with narrow `#[expect(…, reason = …)]`, moved the click to the single global owner so a stone is never placed, and re-read every gate's `PACKAGE` sha; slice 12 kept both infusion rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]` with the artefact's float arithmetic as the source and narrow `#[expect(…, reason = …)]` for the two truncating casts, folded the carrier and its level into one semantic argument when clippy counted eight, and re-read every gate's `PACKAGE` sha; slice 11 kept the charge rule in `runtime.rs` as a pure `charge_step` tested red-first; slice 9 followed the vendored `rust-best-practices` checks `cargo fmt` / `clippy -D warnings` / `cargo test`, its `#[must_use]`/`expect`-with-reason habits, the "group the arguments into a semantic type" rule for the readout, and `set -euo pipefail` in the gate script)
+Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review (slices 1–15; slice 15 read the artefact's data-copy path first, kept the payload/restore rule as two pure `#[must_use]` functions tested red-first with exact field names, fixed the pin's missing cell drop inside the one `block_drops` branch with registration-resolved item keys, and re-read every gate's `PACKAGE` sha; slice 14 kept the tier capacities/rates and the card-link rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]`, named the channel registry type instead of silencing `clippy::type_complexity`, and re-read the package sha in every gate log; slice 13 kept the two endergenic float rules in `runtime.rs` as pure functions tested red-first, carried the artefact's single-precision truncating casts with narrow `#[expect(…, reason = …)]`, moved the click to the single global owner so a stone is never placed, and re-read every gate's `PACKAGE` sha; slice 12 kept both infusion rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]` with the artefact's float arithmetic as the source and narrow `#[expect(…, reason = …)]` for the two truncating casts, folded the carrier and its level into one semantic argument when clippy counted eight, and re-read every gate's `PACKAGE` sha; slice 11 kept the charge rule in `runtime.rs` as a pure `charge_step` tested red-first; slice 9 followed the vendored `rust-best-practices` checks `cargo fmt` / `clippy -D warnings` / `cargo test`, its `#[must_use]`/`expect`-with-reason habits, the "group the arguments into a semantic type" rule for the readout, and `set -euo pipefail` in the gate script; the 2026-12-12 licence-fix + recut slice touched no Rust (runtime byte-identical), wrote the package-content licence check test-first (red on the pre-fix tree and package, green on the tree and the built package), root-caused the two-mod SDK_BASE build failure before fixing the harness, and re-read every gate exit and PACKAGE sha before recording)
+
+## Verification (slice 15 run — every compile gate forwarded to `AdLf-PC`)
+
+| command | result |
+|---|---|
+| `cargo test --offline` | **176 passed; 0 failed** (`../_shared/evidence/rftoolspower/sdk-test.log`, prints the final package sha) |
+| `cargo clippy --all-targets --offline -- -D warnings` | **0 warnings** (`sdk-clippy.log`) |
+| `cargo fmt --check` | clean (`sdk-fmt.log`) |
+| two `cargo horizon-mod build` with `rm -f Cargo.lock` | `cmp`-identical, 233,228 B (`sdk-build-1.log`, `sdk-build-2.log`) |
+| `cargo horizon-mod check` | exit 0, `0.1.14 (native-mod, format native-1/0a875da…/e59da909…, for 26.3)` (`sdk-check.log`) |
+| `cargo horizon-mod fits … --build 0a875da` / `--build 0b14f8a` | `0a875da  made for` / `0b14f8a  fits` (`sdk-fits.log`) |
+| `verify-sdk-package.py rftoolspower` | **1/1**, `package matches the tree`, R9 clean (`sdk-package.log`) |
+| the leg | `PASS` + `EXIT:0`; `SELFTEST=dimcell-drop` `EXIT:1`; control `EXIT:1`; `--strict` 44/44 |
+
+The red proof is `red-dimcell-drop.log`: `171 passed; 4 failed`, every failure
+`not yet implemented: … is not written yet`. The green `sdk-test.log` was regenerated **after**
+the final 0.1.14 build. Every compile gate was invoked through `build-slot.sh run --job
+W1-rftoolspower --port ports/rftoolspower --step …` and forwarded to `AdLf-PC`; no `BUILD_LOCAL=1`.
+The game build and all three e2e legs stayed local (the exported instance, the offscreen renderer
+and the control game live here). Stale `native-*` tags were checked before the build (only another
+port's tag was present); the launcher built a fresh `native-0a875da-c41d0e7ccce8`.
+
+## Artifact (0.1.14)
+
+| File | Size | SHA-256 | Entries |
+|---|---:|---|---:|
+| `rftoolspower.hmod` (port root) | 233,228 B | `8f6e79b287b5232eda130992403e01ef5f62645af65ddf23532c53b39a61d9a0` | 194 |
+
+Built twice with `rm -f Cargo.lock` before each (`cmp` identical), **no packed `Cargo.lock`**,
+`check` green, both `fits` green, `verify-sdk-package.py` 1/1 (`package matches the tree`, R9
+clean), and all three 0.1.14 legs ran on these bytes (their `PACKAGE` lines name them). The 0.1.13
+artifact was 230,612 B / `ca86feb…` / 194 entries. Packed docs (`README.md`, `horizon-mod.toml`,
+`Cargo.toml`, `src/`) were edited before the final build; only unpacked docs and tools changed
+after it.
 
 ## Verification (slice 13 run — every compile gate forwarded to `AdLf-PC`)
 
@@ -2382,22 +2616,22 @@ artifact (141,168 B, `26485b9a…`, 105 entries) is the slice-6 record; the 0.1.
 
 ## Next slice
 
-- **Family:** the **dimensional cell's own item payload** — the store (and its card's channel) on a
-  broken cell's item, restored when placed. It is the last machine-tier behaviour still missing after
-  slice 14; the GUIs, renderers and 5-second HUD window (gaps 4/5/6/10/11) are `client` and stay out
-  of tier.
-- **Gap line it comes from:** gap 11's tail, *"the rest of the mod …"*, and the slice-14 coverage row
-  *"the cell's store on a broken item … not ported"*. Upstream's
-  `DimensionalCellModule` loot uses `ITEM_DIMENSIONAL_CELL_DATA` / `minecraft:block_entity_data`;
-  `Hooks::block_drops` already proved the route for the generator, the endergenic and the tanks
-  (`rftoolsutility` 0.2.1).
-- **Why it fits the tier:** no new block, hook, GUI or renderer — one more `block_drops` branch and
-  the existing `DimCellItemPart` clamp, plus a loot-table change in `assemble_content.py`.
-- **In-game assertion that would prove it:** break a card-linked simple cell holding a known FE
-  store, read the dropped item's `minecraft:block_entity_data` `energy` (and channel) back with
-  `data get`, place it four blocks from its partner, and read `/rftoolspower dimcell`: `n=2`,
-  `net=7` and the same shared store as before the break; a doctored store above the tier's 250,000
-  is clamped on placement. `SELFTEST=dimcell-drop` asserts the un-clamped, unlinked store and exits 1.
-- **If the queue must move elsewhere:** the `blocked(parent-absent)` dimensional-cell and cell3
-  recipes become dispatchable the moment `rftoolsbase:machine_frame` / `infused_diamond` are carried
-  by the parent port; re-check them before any new client-tier work.
+- **Family:** re-check the `blocked(parent-absent)` **dimensional-cell / cell3 recipes** first; if
+  the parent still lacks `rftoolsbase:machine_frame` / `infused_diamond`, take the dimensional
+  cell's **charge-item slot** (`SLOT_CHARGEITEM` in `DimensionalCellTileEntity`, charging an energy
+  item out of the shared pool at `DimensionalCellConfiguration.powercellChargePerTick = 30,000`).
+  The GUIs, renderers and 5-second HUD window (gaps 4/5/6/10/11) are `client` and stay out of tier.
+- **Gap line it comes from:** slice 14's *"the card-copy slot, charge-item slot and GUI are not
+  carried"* and slice 15's platform-defect note; gap 11's tail. The charge-item route is already
+  proven in this port by slice 11's generator (`horizon:item_energy` on a powercell item).
+- **Why it fits the tier:** one more container slot and a tick branch on the existing cell — no new
+  block, hook, GUI or renderer. The pool's store and the card's channel are already restored from
+  the cell's item.
+- **In-game assertion that would prove it:** seed a card-linked simple cell to 100,000 FE, click a
+  powercell item (with `minecraft:block_entity_data` energy 0) into its charge slot, and over a
+  window named by two replies' `t=` read `/rftoolspower dimcell` falling by exactly the artefact's
+  per-tick charge figure while the item's `data get entity @s SelectedItem` energy rises by the
+  same; a stone in the slot must stay server-side and charge nothing. `SELFTEST=dimcell-charge`
+  inverts the rate and exits 1.
+- **If the queue must move elsewhere:** the parent port carrying `machine_frame` / `infused_diamond`
+  makes the recipes dispatchable without a new machine family.

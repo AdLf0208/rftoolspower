@@ -231,3 +231,28 @@ item in the endergenic's own single slot, read every tick for both rules and fro
 live slot on arrival. The click is owned by the global `right_click_block` (API 21), as the blazing
 generator's is, because the endergenic's plain `iron_block` template has no `useItemOn` for a Part to
 replace — otherwise a stone in the hand is placed against the machine.
+
+## Slice 15: the dimensional cell's loot / data-copy path (read at the same commits)
+
+Files read in the upstream `1.21_neo` checkout @ `e44463ca`:
+
+| File | What it gave |
+|---|---|
+| `modules/dimensionalcell/data/DimensionalCellData.java:9-32` | the component record `{energy: int, totalInserted: long, totalExtracted: long, networkId: int}` and its codec field names (`energy`, `totalInserted`, `totalExtracted`, `networkId`); `withEnergy`/`withNetworkId` keep the other fields; `-1` is the unlinked id |
+| `modules/dimensionalcell/DimensionalCellModule.java:73,114-141` | `ITEM_DIMENSIONAL_CELL_DATA` registered as `rftoolspower:dimensional_cell_data`; each tier's loot config calls `.standardLoot(ITEM_INFUSABLE, ITEM_DIMENSIONAL_CELL_DATA)`; the jar's loot table copies `mcjtylib:item_energy`, `item_inventory`, `infusable` and `rftoolspower:dimensional_cell_data` from the block entity |
+| `modules/dimensionalcell/blocks/DimensionalCellBlock.java:106-107,142-189,193-211` | `getComponentsToPreserve` names the same component; `getEnergy`/`setEnergy` write `energy` into it; `setPlacedBy` restores the channel's store on placement (a fresh cell with no component is skipped); `getDrops` writes `network.getEnergySingleBlock(type)` into the drop |
+| `modules/dimensionalcell/blocks/DimensionalCellTileEntity.java:223-236,482-487` | `applyImplicitComponents` reads the component off the placed item; `receiveEnergyLocal` clamps an insert to `min(capacity − energy, maxReceive)` — the artefact's placement clamp |
+| `modules/dimensionalcell/DimensionalCellNetwork.java:307-313` | `receiveEnergy` caps the channel's one int at `Integer.MAX_VALUE - energy`; the port's equivalent is the per-tier `energy.clamp(0, tier.capacity())` in `DimCellItemPart` |
+
+**The load-bearing finding:** the two lifetime counters are statistics; only `energy` and
+`networkId` change observable behaviour, so the port carries those two on the vanilla
+`minecraft:block_entity_data` carrier (saved keys `energy` and `network`) and drops the rest. The
+artefact itself sets the drop's store from the *network's* per-block share; this port's pool is the
+sum of the member cells' own stores (slice 14's documented deviation), so its per-cell store is the
+equivalent.
+
+**A platform defect, not an artefact one:** at pin `0a875da` a broken dimensional cell's loot-table
+drop is not applied (measured: a fresh cell breaks with only its card's container drop, while
+`/loot spawn rftoolspower:blocks/dimensionalcell_simple` produces the item). The port's single
+`block_drops` branch restores the missing cell item with the patched payload, the same way it
+already tags the other machines' drops.

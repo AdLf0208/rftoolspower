@@ -4,9 +4,9 @@
 
 A Horizon port of [RFTools Power](https://github.com/McJtyMods/RFToolsPower) 1.21-7.0.6
 (Minecraft Java 1.21.1 NeoForge), rewritten for Horizon 26.3 at the campaign pin
-`0a875da91dbb0fdcb7ba8c42c11341aa229af51a` / horizon-mixins `e59da909…`. Package **0.1.13**.
+`0a875da91dbb0fdcb7ba8c42c11341aa229af51a` / horizon-mixins `e59da909…`. Package **0.1.14**.
 
-Ten families so far (slice 14 adds the dimensional cell):
+Ten families so far (slice 14 added the dimensional cell; slice 15 its own item payload):
 
 **The Coal Generator** (slice 1)
 
@@ -139,6 +139,10 @@ Ten families so far (slice 14 adds the dimensional cell):
 - a **powercell card** carries the channel as this package's typed
   `rftoolspower:powercard_data={id:N}` component; clicking a linked card into a cell joins it to
   every other cell with the same id, near or far, so they read **one store and one summed capacity**;
+- a broken cell keeps its **store and card channel** on its own item (`minecraft:block_entity_data`,
+  the artefact's `DimensionalCellData.energy` and `networkId`); placing it four blocks from its
+  partner restores the shared pool, and a doctored store above the tier's capacity clamps on
+  placement;
 - reads out through `/rftoolspower dimcell <pos> [nonce]`; the card's own id is read with
   `/rftoolspower card [nonce]`. The three cell recipes need the parent's machine frame or infused
   diamond and craft nothing in this build; the card's purely vanilla recipe does craft.
@@ -161,7 +165,7 @@ packed.
 | `src/support.rs` | the glue: every block entity Part, the container and buffer declarations, the ticks, the clicks, the drops, the redstone, the `fireMonitors` notice, the blazing rod's item component and the commands |
 | `src/lib.rs` | the one `impl mod_api::Hooks` |
 | `assets/`, `data/` | the carried content, built by `tools/assemble_content.py` |
-| `tools/e2e.sh` | the in-game leg (phases A–BS, BT–BW and DA–DE) |
+| `tools/e2e.sh` | the in-game leg (phases A–BS, BT–BW, DA–DE and DF–DH) |
 | `tools/build-e2e-game.sh`, `tools/harness-receiver/` | the e2e-only energy receiver the push is proven against (never in the `.hmod`) |
 | `notes.md` | the slices, the evidence, the gaps |
 | `FINDINGS.md` | the upstream behaviour extracted (analysis only) |
@@ -170,7 +174,8 @@ packed.
 
 ## Licence
 
-MIT, from the mod's own `neoforge.mods.toml`; the full text is in `LICENSE`. The three machine base
-textures carried in this package come from the RFToolsBase jar (also MIT) — see
-`LICENSE-NOTICE.md`. This is a clean-room rewrite from observed behaviour: no Java was copied or
+MIT, from the mod's own `neoforge.mods.toml`; `LICENSE` carries three blocks verbatim-labelled:
+upstream RFTools Power's own 2018 MIT text, upstream RFToolsBase's 2019 MIT text (the three
+machine base textures carried in this package come from the RFToolsBase jar), and this port's
+2026 line — see `LICENSE-NOTICE.md` for the URL and commit each upstream text was fetched at. This is a clean-room rewrite from observed behaviour: no Java was copied or
 translated and no jar was decompiled.

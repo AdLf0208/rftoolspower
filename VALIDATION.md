@@ -1,4 +1,41 @@
-# RFTools Power — validation record (slice 14, package 0.1.13)
+# RFTools Power — validation record (slice 15, package 0.1.14)
+
+## Slice 15 — the dimensional cell's own item payload (2026-11-24)
+
+Pin `0a875da91dbb0fdcb7ba8c42c11341aa229af51a` + mixins
+`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`, mod API `0.2`, game 26.3. Package **0.1.14**, sha
+`8f6e79b287b5232eda130992403e01ef5f62645af65ddf23532c53b39a61d9a0`, 233,228 B, 194 entries.
+
+The artefact's data-copy path was read first at `1.21_neo` @ `e44463ca`: `DimensionalCellData`'s
+record is `{energy, totalInserted, totalExtracted, networkId}`, the loot copies
+`rftoolspower:dimensional_cell_data` plus `mcjtylib:item_energy`, `getDrops` writes the store in,
+and `applyImplicitComponents`/`setPlacedBy` restore it. The port carries `energy` and `networkId`
+on `minecraft:block_entity_data` and clamps the store to the tier on placement.
+
+| step | result |
+|---|---|
+| red | `171 passed; 4 failed` — `not yet implemented: dim_drop_payload / dim_restore_payload …` (`red-dimcell-drop.log`) |
+| green test | **176 passed; 0 failed** (`sdk-test.log`, regenerated after the final build, naming the delivered sha) |
+| clippy / fmt | 0 warnings / clean (`sdk-clippy.log`, `sdk-fmt.log`) |
+| build 1 / 2 | both 233,228 B, sha `8f6e79b2…`, `cmp`-identical, no packed `Cargo.lock` |
+| check | `0.1.14 (native-mod, format native-1/0a875da…/e59da909…, for 26.3)`, exit 0 |
+| fits | `0a875da made for` / `0b14f8a fits`, exit 0 |
+| package gate | `verify-sdk-package.py rftoolspower` → **1/1** (`package matches the tree`, R9 clean) |
+| game build | `Compiling rftoolspower (1 of 1)`; single `native-0a875da-c41d0e7ccce8`, two-mod `native-0a875da-eabccb0457c5` (`rftoolspower` 0.1.14) |
+| main leg | `e2e-dimcell-drop.log` — **PASS, `EXIT:0`** (A–BS, BT–BW, DA–DE, DF–DH) |
+| control | `e2e-dimcell-drop-control.log` — unmodded game cannot place the generator, `EXIT:1` |
+| selftest | `e2e-dimcell-drop-selftest.log` — asserts an un-clamped 999,999 / unlinked drop, observes 100000/17, `EXIT:1` |
+| strict | `check-e2e-logs.py rftoolspower-e2e --strict` → `logs=44 ok=44 missing-exit=0 bad-exit=0` |
+
+The decisive parsed assertions: DF's dropped cell item reads
+`energy=100000 network=17` on `rftoolspower:dimensionalcell_block_entity`, and placing it four
+blocks from its partner reads `n=2 net=17` with the **same** 100,000 FE pool at both ends; DG's
+doctored 999,999 item clamps to `local=250000` and keeps `net=17`; DH's fresh unlinked cell drops
+no payload. A platform defect was fixed in the `block_drops` branch: the pin does not apply a
+broken dimensional cell's loot-table drop, so the branch restores the cell item with its payload
+(`ItemDrop::new`), and the leg destroys the cell with `/setblock … destroy` for determinism.
+
+---
 
 ## Slice 14 — the dimensional cell (2026-11-24)
 

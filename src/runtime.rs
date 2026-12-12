@@ -2154,6 +2154,42 @@ pub fn dim_receive(cells: &mut [DimCell], request: u32) -> u32 {
     taken
 }
 
+/// The two observable fields a broken dimensional cell writes onto its dropped item.
+///
+/// The artefact's `DimensionalCellData` record (`data/DimensionalCellData.java` @ `e44463ca`) is
+/// `{energy, totalInserted, totalExtracted, networkId}` and its loot copies
+/// `rftoolspower:dimensional_cell_data` (`mcjtylib:item_energy` carries the store). This port keeps
+/// the two fields that change behaviour — the store and the channel — on the item's
+/// `minecraft:block_entity_data`; the two lifetime counters are statistics upstream does not read
+/// back on placement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DimCellPayload {
+    /// The cell's own store (`DimensionalCellData.energy`).
+    pub energy: i32,
+    /// The channel from the card (`DimensionalCellData.networkId`, -1 when unlinked).
+    pub network_id: i32,
+}
+
+/// The payload a broken cell carries: its store and channel, verbatim.
+#[must_use]
+pub fn dim_drop_payload(cell: &DimCell) -> DimCellPayload {
+    DimCellPayload {
+        energy: cell.energy,
+        network_id: cell.network,
+    }
+}
+
+/// A placed item's payload restored: the channel is kept and the store is clamped to the tier
+/// (`DimensionalCellBlock.setPlacedBy` plus `receiveEnergyLocal`'s `capacity - energy` insert
+/// clamp at `e44463ca`).
+#[must_use]
+pub fn dim_restore_payload(payload: DimCellPayload, capacity: i32) -> DimCellPayload {
+    DimCellPayload {
+        energy: payload.energy.clamp(0, capacity),
+        network_id: payload.network_id,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4372,5 +4408,67 @@ mod tests {
             2_500,
             "1,250 a side a tick, not 100,000"
         );
+    }
+
+    // Slice 15 — the dimensional cell's own item payload (the data-copy path at e44463ca).
+
+    #[test]
+    fn a_broken_dim_cell_carries_its_store_and_channel() {
+        let cell = DimCell {
+            tier: DimTier::Simple,
+            energy: 100_000,
+            network: 7,
+        };
+        assert_eq!(
+            dim_drop_payload(&cell),
+            DimCellPayload {
+                energy: 100_000,
+                network_id: 7,
+            }
+        );
+    }
+
+    #[test]
+    fn an_unlinked_dim_cell_carries_its_store_with_no_channel() {
+        let cell = DimCell {
+            tier: DimTier::Simple,
+            energy: 5,
+            network: -1,
+        };
+        assert_eq!(
+            dim_drop_payload(&cell),
+            DimCellPayload {
+                energy: 5,
+                network_id: -1,
+            }
+        );
+    }
+
+    #[test]
+    fn a_placed_dim_cell_clamps_a_doctored_store_but_keeps_the_channel() {
+        let payload = DimCellPayload {
+            energy: 999_999,
+            network_id: 7,
+        };
+        assert_eq!(
+            dim_restore_payload(payload, DimTier::Simple.capacity()),
+            DimCellPayload {
+                energy: 250_000,
+                network_id: 7,
+            },
+            "a store above the tier's 250,000 clamps on placement"
+        );
+    }
+
+    #[test]
+    fn a_dim_cell_payload_round_trips_within_the_tiers_capacity() {
+        let cell = DimCell {
+            tier: DimTier::Simple,
+            energy: 100_000,
+            network: 7,
+        };
+        let restored = dim_restore_payload(dim_drop_payload(&cell), cell.tier.capacity());
+        assert_eq!(restored.energy, cell.energy);
+        assert_eq!(restored.network_id, cell.network);
     }
 }
