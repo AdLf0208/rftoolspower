@@ -2120,6 +2120,38 @@ pub fn dim_card_network(card_id: i32) -> Option<i32> {
     (card_id >= 0).then_some(card_id)
 }
 
+/// Where a card click on a dimensional cell goes (this port's no-GUI stand-in for upstream's
+/// two card slots: slot 0 links, slot 1 copies — `onUpdateSlot(1, stack)` writes the cell's
+/// current `networkId` onto any non-empty card inserted there).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DimCardRoute {
+    /// Insert into slot 0 and bind the cell to the card's channel (`handleCardInsertion`).
+    Link,
+    /// Insert into slot 1 and write the cell's channel onto the card (`onUpdateSlot(1, …)`).
+    Copy,
+    /// Refuse: nothing is inserted and the card stays in the hand.
+    Refuse,
+}
+
+/// The route for a card click: a linked card links an empty card slot, a blank card (or a
+/// linked card when the card slot is taken) copies a linked cell's channel into the empty
+/// copy slot, and everything else is refused.
+#[must_use]
+pub fn dim_card_route(
+    cell_network: i32,
+    card_id: i32,
+    card_slot_taken: bool,
+    copy_slot_taken: bool,
+) -> DimCardRoute {
+    if dim_card_network(card_id).is_some() && !card_slot_taken {
+        return DimCardRoute::Link;
+    }
+    if !copy_slot_taken && dim_card_network(cell_network).is_some() {
+        return DimCardRoute::Copy;
+    }
+    DimCardRoute::Refuse
+}
+
 /// What a linked pool can hold: the sum of its member cells' capacities
 /// (`DimensionalCellNetwork.calculateMaximumEnergy`:117-125).
 #[must_use]
@@ -4553,5 +4585,52 @@ mod tests {
         let restored = dim_restore_payload(dim_drop_payload(&cell), cell.tier.capacity());
         assert_eq!(restored.energy, cell.energy);
         assert_eq!(restored.network_id, cell.network);
+    }
+
+    // Slice 17 — the dimensional cell's card-copy slot (`onUpdateSlot(1, stack)`, slot 1).
+
+    #[test]
+    fn a_linked_card_links_an_empty_card_slot() {
+        assert_eq!(dim_card_route(-1, 7, false, false), DimCardRoute::Link);
+        assert_eq!(
+            dim_card_route(23, 7, false, false),
+            DimCardRoute::Link,
+            "a cell restored with a channel but no card still takes the card"
+        );
+    }
+
+    #[test]
+    fn a_blank_card_copies_a_linked_cells_channel() {
+        assert_eq!(
+            dim_card_route(23, -1, true, false),
+            DimCardRoute::Copy,
+            "onUpdateSlot(1, blank) writes the cell's networkId (23) onto the card"
+        );
+        assert_eq!(dim_card_route(23, -1, false, false), DimCardRoute::Copy);
+    }
+
+    #[test]
+    fn a_linked_card_copies_when_the_card_slot_is_taken() {
+        assert_eq!(
+            dim_card_route(23, 7, true, false),
+            DimCardRoute::Copy,
+            "the copy slot overwrites any card id with the cell's current channel"
+        );
+    }
+
+    #[test]
+    fn a_card_click_is_refused_with_nothing_to_copy_or_nowhere_to_put_it() {
+        assert_eq!(
+            dim_card_route(-1, -1, false, false),
+            DimCardRoute::Refuse,
+            "an unlinked cell has no channel to copy (upstream would write -1)"
+        );
+        assert_eq!(dim_card_route(23, -1, true, true), DimCardRoute::Refuse);
+        assert_eq!(dim_card_route(23, 7, true, true), DimCardRoute::Refuse);
+        assert_eq!(
+            dim_card_route(-1, 7, true, false),
+            DimCardRoute::Refuse,
+            "no copy without a linked cell, even with a linked card in hand"
+        );
     }
 }

@@ -23,15 +23,15 @@ use mod_api::{
 use crate::runtime::{
     AGITATOR_CAPACITY, AGITATOR_INSERT_PER_TICK, AGITATOR_OUTPUTS, AGITATOR_SLOTS,
     AGITATOR_USE_PER_TICK, Agitator, BLAZING_CAPACITY, BLAZING_SLOTS, Blazing, BlazingSlot,
-    CAPACITY, Catalyst, Cell, DimCell, DimCellPayload, DimTier, ENDERGENIC_CAPACITY,
+    CAPACITY, Catalyst, Cell, DimCardRoute, DimCell, DimCellPayload, DimTier, ENDERGENIC_CAPACITY,
     EXTRACT_PER_TICK, EnderMonitor, Endergenic, FIRST_POWER_OBSERVE_TICKS, Fuel, Generator,
     HOLDING, IDLE, INFUSER_CAPACITY, INFUSER_CATALYST, INFUSER_COUNTER_START, INFUSER_INPUT,
     INFUSER_INSERT_PER_TICK, INFUSER_OUTPUT, INFUSER_SLOTS, INJECTOR_SLOTS, Infuser, Loss,
     MAX_DISTANCE, MAX_INFUSE, MONITOR_SIGNAL, Monitor, MonitorMode, NETWORK_MAX, OBSERVE_TICKS,
     PEARL, PowerLevel, Pulse, ROD_START_STEPS, Rod, RodSlot, SideMode, Sides, Tier, as_capability,
     capacity as network_capacity, charge_step, clamp_agitator, clamp_blazing, clamp_endergenic,
-    clamp_energy, clamp_infuser, clamped_energy, dim_capacity, dim_card_network, dim_charge_step,
-    dim_drop_payload, dim_extract, dim_receive, dim_restore_payload, dim_stored,
+    clamp_energy, clamp_infuser, clamped_energy, dim_capacity, dim_card_network, dim_card_route,
+    dim_charge_step, dim_drop_payload, dim_extract, dim_receive, dim_restore_payload, dim_stored,
     generator_rf_per_tick, infused_factor, network_valid, pearl_lost, receive as network_receive,
     restored, rf_per_tick, rising_edge, send_amount, stored as network_stored,
     take as network_take,
@@ -3895,12 +3895,14 @@ const KEY_NETWORK: &str = "network";
 const NO_DIM_CELL: &str = "No RFTools Power dimensional cell there.";
 /// The card slot of the cell's container (upstream's `SLOT_CARD`).
 const DIM_CARD_SLOT: usize = 0;
+/// The card-copy slot (`DimensionalCellTileEntity.SLOT_CARDCOPY`): a card clicked in here has the
+/// cell's current channel written onto its own typed component (`onUpdateSlot(1, stack)` →
+/// `PowerCellCardItem.setId(stack, getNetworkId())`).
+const DIM_COPY_SLOT: usize = 1;
 /// The charge-item slot (`DimensionalCellTileEntity.SLOT_CHARGEITEM`): an energy item is charged
-/// here at 30,000 FE a tick out of the pool (upstream's `handleChargingItem`). Slot 1 is upstream's
-/// card-copy slot, which is not carried — it stays reserved and unreachable, so the charge item
-/// keeps its artefact index.
+/// here at 30,000 FE a tick out of the pool (upstream's `handleChargingItem`).
 const DIM_CHARGE_SLOT: usize = 2;
-/// Three slots: the card, the reserved card-copy slot and the charge item.
+/// Three slots: the card, the card-copy slot and the charge item.
 const DIM_SLOTS: usize = 3;
 
 /// The card's channel id: upstream's `PowerCardData` record with its single int `id`.
@@ -4346,6 +4348,7 @@ pub(crate) fn dim_cell_line(
     cells: usize,
     sides: Sides,
     charge: Option<(&str, u32, u32, bool)>,
+    copy: Option<(&str, u32, i32)>,
     t: i64,
     nonce: Option<&str>,
 ) -> String {
@@ -4356,10 +4359,14 @@ pub(crate) fn dim_cell_line(
         ),
         None => "empty".to_owned(),
     };
+    let copy = match copy {
+        Some((item, count, net)) => format!("{item} x{count} (net={net})"),
+        None => "empty".to_owned(),
+    };
     let suffix = nonce.map_or(String::new(), |nonce| format!(" nonce={nonce}"));
     format!(
         "Dimensional Cell at {},{},{}: tier={} local={}/{} network={}/{} n={} net={} sides={} \
-         charge {charge} t={t}{suffix}",
+         charge {charge} copy {copy} t={t}{suffix}",
         pos[0],
         pos[1],
         pos[2],
@@ -4409,6 +4416,23 @@ pub(crate) fn dim_cell_status_line(
             let fe = handler.map_or(0, |handler| handler.amount(&mut *host));
             (item, count, fe, cap)
         });
+    // The copy-slot card's channel, read off the live slot stack's own typed component — the
+    // value the click wrote there (`onUpdateSlot(1, stack)`), never a command-set link.
+    let copy = host
+        .block_entity(level, pos)
+        .and_then(|entity| {
+            entity
+                .item_slot(&*host, DIM_COPY_SLOT as u32)
+                .ok()
+                .flatten()
+        })
+        .map(|stack| {
+            (
+                stack.item().id(&*host).to_owned(),
+                stack.count(),
+                card_network(&stack),
+            )
+        });
     let t = level.game_time(&*host).unwrap_or(0);
     dim_cell_line(
         pos,
@@ -4420,6 +4444,8 @@ pub(crate) fn dim_cell_status_line(
         charge
             .as_ref()
             .map(|(item, count, fe, cap)| (item.as_str(), *count, *fe, *cap)),
+        copy.as_ref()
+            .map(|(item, count, net)| (item.as_str(), *count, *net)),
         t,
         nonce,
     )
@@ -4476,10 +4502,13 @@ pub(crate) fn set_dim_side(
 }
 
 /// A right click on a dimensional cell: a card with a link goes into its card slot and the cell
-/// joins that channel, an energy item goes into its charge slot (slot 2, upstream's
-/// `SLOT_CHARGEITEM` — asked of the item's own `ITEM_ENERGY` capability, as the generator's charge
-/// slot asks), an empty hand reads the cell out, anything else is refused. The channel comes only
-/// from the card's typed component — never from a chat command.
+/// joins that channel, a blank card (or a linked card when the card slot is taken) goes into the
+/// card-copy slot (slot 1) and has the cell's current channel written onto its own component
+/// (upstream's `onUpdateSlot(1, stack)`), an energy item goes into its charge slot (slot 2,
+/// upstream's `SLOT_CHARGEITEM` — asked of the item's own `ITEM_ENERGY` capability, as the
+/// generator's charge slot asks), an empty hand reads the cell out, anything else is refused. The
+/// channel comes only from a card's typed component — never from a chat command. Which card slot
+/// a click means is [`dim_card_route`]'s rule, the no-GUI stand-in for upstream's two GUI slots.
 pub(crate) fn dim_cell_click(
     host: &mut dyn ServerHost,
     click: &BlockClick<'_>,
@@ -4512,8 +4541,77 @@ pub(crate) fn dim_cell_click(
         }
         return Some(InteractionResult::Success);
     }
-    let network = card_network(held);
-    let Some(network) = dim_card_network(network) else {
+    let card_id = card_network(held);
+    let cell_network = dim_cell_at(host, level, click.pos).map_or(-1, |cell| cell.network);
+    let slot_taken = |slot: usize| {
+        host.block_entity(level, click.pos)
+            .and_then(|entity| entity.item_slot(&*host, slot as u32).ok().flatten())
+            .is_some()
+    };
+    let card_taken = slot_taken(DIM_CARD_SLOT);
+    let copy_taken = slot_taken(DIM_COPY_SLOT);
+    match dim_card_route(cell_network, card_id, card_taken, copy_taken) {
+        DimCardRoute::Refuse => {
+            let message = if copy_taken {
+                "the card-copy slot already holds a card"
+            } else if card_taken {
+                "the cell already holds a card"
+            } else {
+                "the card carries no link and the cell has no channel to copy"
+            };
+            if let Some(player) = host.player(click.player) {
+                let _ = player.action_bar(host, Text::literal(message));
+            }
+            return Some(InteractionResult::Success);
+        }
+        DimCardRoute::Copy => {
+            // `onUpdateSlot(1, stack)`: the cell's current channel is written onto the card
+            // stack itself (`PowerCellCardItem.setId`), whatever id it carried in. The write
+            // happens on the clone before the hand is charged, inside the same transaction as
+            // the slot insert, so a refused patch leaves the hand untouched.
+            let inserted = host.transaction(|host, tx| -> Result<u32, ()> {
+                let entity = host.block_entity(level, click.pos).ok_or(())?;
+                if entity
+                    .item_slot(&*host, DIM_COPY_SLOT as u32)
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    return Ok(0);
+                }
+                let mut card = held.clone();
+                card.set_count(1).map_err(|_| ())?;
+                card.set(&PowerCard, cell_network).map_err(|_| ())?;
+                if hand.extract(&mut *host, tx, &ItemResource::of(held), 1) != 1 {
+                    return Err(());
+                }
+                entity
+                    .set_item_slot(&mut *host, tx, DIM_COPY_SLOT as u32, Some(card))
+                    .map_err(|_| ())?;
+                let _ = entity.set_changed(&mut *host);
+                Ok(1)
+            });
+            if inserted != Ok(1)
+                && let Some(player) = host.player(click.player)
+            {
+                let _ = player.action_bar(
+                    host,
+                    Text::literal("the card-copy slot already holds a card"),
+                );
+            }
+            if inserted == Ok(1)
+                && let Some(player) = host.player(click.player)
+            {
+                let _ = player.action_bar(
+                    host,
+                    Text::literal(format!("card copied from channel {cell_network}")),
+                );
+            }
+            return Some(InteractionResult::Success);
+        }
+        DimCardRoute::Link => {}
+    }
+    let Some(network) = dim_card_network(card_id) else {
         if let Some(player) = host.player(click.player) {
             let _ = player.action_bar(host, Text::literal("the card carries no link"));
         }
@@ -4579,15 +4677,17 @@ pub(crate) fn card_status_line(host: &mut dyn ServerHost, player: mod_api::Playe
     format!("Card: item={item} net={id}")
 }
 
-/// The dimensional cell's container: the insert-only card slot and the charge slot (in and out,
-/// upstream's generic charge slot), both reachable from every face. Slot 1 (the card-copy slot) is
-/// reserved and unreachable — that slot is not carried.
+/// The dimensional cell's container: the insert-only card slot, the copy slot and the charge slot
+/// (in and out, upstream's generic charge slot), all reachable from every face. The copy slot is
+/// output-only: a card enters it only by click (so the copy write on insert cannot be bypassed by
+/// an automation insert) and leaves it by automation — the no-GUI stand-in for taking the copied
+/// card out of upstream's GUI slot.
 pub(crate) fn dim_container() -> ModContainer {
     ModContainer {
         slots: DIM_SLOTS,
-        faces: std::array::from_fn(|_| vec![DIM_CARD_SLOT, DIM_CHARGE_SLOT]),
+        faces: std::array::from_fn(|_| vec![DIM_CARD_SLOT, DIM_COPY_SLOT, DIM_CHARGE_SLOT]),
         inputs: vec![DIM_CARD_SLOT, DIM_CHARGE_SLOT],
-        outputs: vec![DIM_CHARGE_SLOT],
+        outputs: vec![DIM_COPY_SLOT, DIM_CHARGE_SLOT],
         menu: None,
     }
 }
@@ -6916,35 +7016,37 @@ mod tests {
     }
 
     #[test]
-    fn the_dim_cell_has_a_card_slot_a_reserved_copy_slot_and_a_charge_slot() {
+    fn the_dim_cell_has_a_card_slot_a_copy_slot_and_a_charge_slot() {
         let container = dim_container();
         assert_eq!(container.slots, DIM_SLOTS, "card, copy slot, charge item");
         assert_eq!(DIM_SLOTS, 3);
         assert_eq!(DIM_CARD_SLOT, 0, "SLOT_CARD");
+        assert_eq!(DIM_COPY_SLOT, 1, "SLOT_CARDCOPY");
         assert_eq!(
             DIM_CHARGE_SLOT, 2,
-            "SLOT_CHARGEITEM keeps the artefact index; slot 1 is the card-copy slot"
+            "SLOT_CHARGEITEM keeps the artefact index"
         );
         assert_eq!(
             container.inputs,
             vec![DIM_CARD_SLOT, DIM_CHARGE_SLOT],
-            "the card-copy slot is reserved and unreachable"
+            "the copy slot takes cards only by click, so its insert always writes the channel"
         );
         assert_eq!(
             container.outputs,
-            vec![DIM_CHARGE_SLOT],
-            "only the charge slot can be taken back (upstream's generic slot)"
+            vec![DIM_COPY_SLOT, DIM_CHARGE_SLOT],
+            "the copy slot gives the copied card back to automation (the GUI take-out stand-in); \
+             the charge slot can be taken back (upstream's generic slot)"
         );
         assert_eq!(
             container.faces,
-            std::array::from_fn(|_| vec![DIM_CARD_SLOT, DIM_CHARGE_SLOT]),
-            "automation reaches the card and charge slots from every face"
+            std::array::from_fn(|_| vec![DIM_CARD_SLOT, DIM_COPY_SLOT, DIM_CHARGE_SLOT]),
+            "automation reaches all three slots from every face"
         );
         assert_eq!(container.menu, None, "no GUI in this slice");
     }
 
     #[test]
-    fn the_dim_cell_readout_names_the_charge_item_and_its_fe() {
+    fn the_dim_cell_readout_names_the_charge_item_its_fe_and_the_copied_card() {
         let cell = DimCell {
             tier: DimTier::Simple,
             energy: 100_000,
@@ -6958,6 +7060,7 @@ mod tests {
             1,
             Sides::fresh(),
             Some(("rftoolspower:cell1", 1, 30_000, true)),
+            Some(("rftoolspower:powercell_card", 1, 7)),
             123,
             Some("9"),
         );
@@ -6965,7 +7068,8 @@ mod tests {
             line,
             "Dimensional Cell at 302,101,220: tier=simple local=100000/250000 \
              network=100000/250000 n=1 net=7 sides=none,none,none,none,none,none \
-             charge rftoolspower:cell1 x1 (30000 FE, cap=yes) t=123 nonce=9"
+             charge rftoolspower:cell1 x1 (30000 FE, cap=yes) \
+             copy rftoolspower:powercell_card x1 (net=7) t=123 nonce=9"
         );
         let empty = dim_cell_line(
             [302, 101, 220],
@@ -6975,12 +7079,13 @@ mod tests {
             1,
             Sides::fresh(),
             None,
+            None,
             124,
             None,
         );
         assert!(
-            empty.contains(" charge empty t=124"),
-            "no charge item reads as empty: {empty}"
+            empty.contains(" charge empty copy empty t=124"),
+            "no charge or copy item reads as empty: {empty}"
         );
     }
 

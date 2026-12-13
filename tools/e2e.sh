@@ -174,6 +174,10 @@
 #     tick (powercellChargePerTick) out of the card-linked pool, measured over a frozen two-tick
 #     step between two dimcell replies' own t= values; at rest the item holds the whole seed
 #  DJ a stone is refused in the charge slot: kept server-side, store unchanged, nothing placed
+#  DK a blank card clicked into the copy slot (slot 1) of a net=23 cell reads back net=23 off
+#     its own component (onUpdateSlot(1) writes getNetworkId()); the copied card comes back out
+#     through a hopper under the cell and links a fresh cell into the same 50,000 FE pool
+#  DL a stone is refused in the copy slot: kept server-side, cell stays unlinked, nothing placed
 #
 # SELFTEST=dimensionalcell inverts DB/DC (it asserts the normal tier's 1,000,000 capacity and
 # 5,000 FE a tick on the simple pair) and exits 1;
@@ -190,7 +194,9 @@
 # SELFTEST_AGITATOR=1 asserts a rod alone rises the brief's 10 a tick (BH inverted) and exits 1;
 # SELFTEST_INFUSER=1 asserts the brief's old 10-tick infuser period (BR inverted) and exits 1;
 # SELFTEST=dimcell-charge inverts DI (it asserts 1,000 FE a tick on the dimensional cell's charge
-# slot, whose artefact rate is 30,000); SELFTEST=enderfactor inverts CC/CD (the un-infused 200 gain / 500 hold on an infused generator)
+# slot, whose artefact rate is 30,000); SELFTEST=dimcell-copy inverts DK (it asserts the copied
+# card stayed blank at net=-1, whose artefact write is the cell's channel 23);
+# SELFTEST=enderfactor inverts CC/CD (the un-infused 200 gain / 500 hold on an infused generator)
 # and exits 1. CC checks the carrier gate first: a typed component in the endergenic's own slot.
 # CONTROL=1 runs phase A on the Nightly WITHOUT this package (CONTROL_GAME, exported by
 # launcher-game.sh): the generator item does not exist, so A fails and the log says why.
@@ -257,6 +263,13 @@ fi
 SELFTEST_DIMCHARGE=0
 if [ "$SELFTEST" = dimcell-charge ]; then
     SELFTEST_DIMCHARGE=1
+    SELFTEST=0
+fi
+# `SELFTEST=dimcell-copy` inverts DK: it asserts the copied card stayed blank (net=-1) on the
+# dimensional cell (onUpdateSlot(1) writes the cell's channel, 23), and exits 1.
+SELFTEST_DIMCOPY=0
+if [ "$SELFTEST" = dimcell-copy ]; then
+    SELFTEST_DIMCOPY=1
     SELFTEST=0
 fi
 CONTROL=${CONTROL:-0}
@@ -4219,6 +4232,8 @@ echo "  the three cell recipes are carried as blocked(parent-absent): no machine
     dimcell_drop_phases
     # Slice 16: likewise self-contained so SELFTEST=dimcell-charge can run it alone.
     dimcell_charge_phases
+    # Slice 17: likewise self-contained so SELFTEST=dimcell-copy can run it alone.
+    dimcell_copy_phases
 }
 
 # --- the dimensional cell's own item payload (slice 15) --------------------------------------
@@ -4482,10 +4497,223 @@ ctl command "gamemode creative" >/dev/null
 ctl wait 4 >/dev/null
 }
 
+# --- the dimensional cell's card-copy slot (slice 17) ---------------------------------------
+# Upstream `DimensionalCellTileEntity.onUpdateSlot(1, stack)` (`SLOT_CARDCOPY`, the container's
+# second slot, specific to the powercell card): any non-empty stack inserted there gets
+# `PowerCellCardItem.setId(stack, getNetworkId())` — the cell's CURRENT channel written onto the
+# stack's own `rftoolspower:powercard_data` component, whatever id it carried in. This port has
+# no GUI, so the click routes by `dim_card_route`: a blank card (or a linked card when slot 0 is
+# taken) goes to slot 1 and the write happens on the clicked stack inside the insert transaction.
+# Slot 1 is output-only in the container, so a hopper under the cell takes the copied card back
+# out — the stand-in for taking it out of upstream's GUI slot.
+dimcell_copy_phases() {
+echo "== DK: a blank card in slot 1 of a net=23 cell reads back net=23 and links a fresh cell =="
+ctl command "gamemode creative" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $SX.5 101 260.5" >/dev/null
+ctl wait 30 >/dev/null
+for attempt in 1 2 3; do
+    ctl command "execute in minecraft:the_end run fill $((SX - 4)) 100 254 $((SX + 8)) 100 270 minecraft:stone" >/dev/null
+    ctl wait 6 >/dev/null
+    [ "$(block_name "$SX" 100 256)" = minecraft:stone ] && break
+    ctl wait 40 >/dev/null
+done
+[ "$(block_name "$SX" 100 256)" = minecraft:stone ] || fail "no floor under the dimcell-copy arena"
+ctl command "execute in minecraft:the_end run fill $((SX - 4)) 101 254 $((SX + 8)) 108 270 minecraft:air" >/dev/null
+ctl wait 8 >/dev/null
+
+dim_give_cell "$SX" 101 256
+dim_click_card "$SX" 101 256 23
+# In the full run DI's net=23 pair still stands, and DI's charge item (in cell 240's slot 2,
+# still hungry) keeps draining the shared pool at 30,000 FE a tick — a seed merged into cell A
+# would reach that item inside two ticks (measured: local reads back 0). Pull it out through a
+# hopper under cell 240 first; in the focused run no cell stands there and this is skipped.
+if [ "$(block_name "$SX" 101 240)" = "$DIM_SIMPLE_ITEM" ]; then
+    ctl command "execute in minecraft:the_end run setblock $SX 100 240 minecraft:hopper[facing=down]" >/dev/null
+    ctl wait 6 >/dev/null
+    for attempt in $(seq 1 30); do
+        dim_cell_state "$SX" 101 240
+        [ "$DCHARGE_ITEM" = empty ] && break
+        ctl wait 10 >/dev/null
+    done
+    [ "$DCHARGE_ITEM" = empty ] \
+        || fail "DI's leftover charge item never left cell 240's charge slot: '$DCHARGE_ITEM'"
+    echo "  DI's leftover charge item pulled out of cell 240, so the net=23 pool can hold a seed"
+fi
+# Seed a known pool on cell A only; the copied card must link a fresh cell into exactly this pool.
+ctl command "execute in minecraft:the_end run data merge block $SX 101 256 {energy:50000}" >/dev/null
+ctl wait 8 >/dev/null
+dim_cell_state "$SX" 101 256
+# In the full run DI's net=23 pair still stands, so the member count is relative: the copy must
+# not change it, and the fresh cell must add exactly one member.
+DK_N0=$DN
+[ "$DNET" = 23 ] || fail "the source cell's channel is $DNET, expected 23"
+[ "$DNETWORK" = 50000 ] || fail "the seeded pool reads $DNETWORK, expected 50,000"
+[ "$DCOPY_ITEM" = empty ] || fail "the copy slot already holds '$DCOPY_ITEM' before the blank click"
+echo "  source cell linked (net=23, n=$DK_N0), seeded to 50,000 FE, copy slot empty"
+
+# Click a blank card (powercard_data={id:-1}) into slot 1, in survival so the stack really
+# leaves the hand and the write lands on the slot's own stack.
+ctl command "gamemode survival" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl command "give @s $DIM_CARD_ITEM[rftoolspower:powercard_data={id:-1}] 1" >/dev/null
+ctl wait 8 >/dev/null
+ctl select 1 >/dev/null
+ctl wait 2 >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $((SX - 2)).5 101 256.5" >/dev/null
+ctl wait 6 >/dev/null
+ctl look-at "$SX.5" 101.5 256.5 >/dev/null \
+    || fail "cannot aim at the dimensional cell at $SX,101,256"
+ctl interact "$SX" 101 256 >/dev/null
+ctl wait 10 >/dev/null
+dim_cell_state "$SX" 101 256
+[ "$DCOPY_ITEM" = "$DIM_CARD_ITEM" ] \
+    || fail "the blank card never reached the copy slot: '$DCOPY_ITEM'"
+[ "$DCOPY_COUNT" = 1 ] || fail "the copied card reads x$DCOPY_COUNT, expected x1"
+[ "$DNET" = 23 ] || fail "the copy changed the cell's own channel: net=$DNET, expected 23"
+[ "$DN" = "$DK_N0" ] || fail "the copied card joined the cell to more members: n=$DN, expected $DK_N0 (unchanged)"
+[ "$DNETWORK" = 50000 ] || fail "the copy changed the pool: $DNETWORK, expected 50,000"
+if [ "$SELFTEST_DIMCOPY" = 1 ]; then
+    echo "(selftest: asserting the copied card stayed blank at net=-1)"
+    [ "$DCOPY_NET" = -1 ] \
+        || fail "selftest: the copied card reads net=$DCOPY_NET (artefact: 23 — onUpdateSlot(1) writes getNetworkId()), so asserting the blank -1 fails — the assertion is alive"
+fi
+[ "$DCOPY_NET" = 23 ] \
+    || fail "the blank card read back net=$DCOPY_NET from the live copy-slot stack, expected 23 (the cell's channel written by the click)"
+echo "  the blank card in slot 1 reads back net=23 off its own component; the cell still reads net=23, n=$DN, 50,000 FE"
+
+# A hopper under the cell pulls the copied card out of the output-only copy slot; the hopper's
+# own Items prove the component travelled with the stack.
+ctl command "execute in minecraft:the_end run setblock $SX 100 256 minecraft:hopper[facing=down]" >/dev/null
+ctl wait 6 >/dev/null
+[ "$(block_name "$SX" 100 256)" = "minecraft:hopper" ] || fail "the hopper did not place under the cell"
+PULLED=0
+for _ in $(seq 1 30); do
+    ctl command "data get block $SX 100 256 Items" >/dev/null
+    ctl wait 4 >/dev/null
+    LINE=$(await_line 'has the following block data')
+    case "$LINE" in
+        *powercell_card*powercard_data*|*powercard_data* )
+            case "$LINE" in
+                *id:\ 23*|*id:23*) PULLED=1; break ;;
+            esac
+            ;;
+    esac
+    ctl wait 10 >/dev/null
+done
+[ "$PULLED" = 1 ] || fail "the hopper holds no copied card with net=23: $LINE"
+echo "  the hopper's Items carry the copied card with its net=23 component: $(printf '%s' "$LINE" | cut -c1-220)" >&2
+dim_cell_state "$SX" 101 256
+[ "$DCOPY_ITEM" = empty ] || fail "the copy slot still holds '$DCOPY_ITEM' after the hopper took it"
+
+# Break the hopper and collect the physical copied card, then read its component off the live
+# held stack — no re-given doctored card anywhere in this chain. The hopper sits in the floor
+# hole over the void, so a stone under it catches the spill (measured: without it the card
+# falls into the void and is never collected).
+ctl command "gamemode survival" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl wait 4 >/dev/null
+ctl command "execute in minecraft:the_end run setblock $SX 99 256 minecraft:stone" >/dev/null
+ctl wait 4 >/dev/null
+ctl command "execute in minecraft:the_end run setblock $SX 100 256 minecraft:air destroy" >/dev/null
+ctl wait 20 >/dev/null
+[ "$(block_name "$SX" 100 256)" = minecraft:air ] || fail "the hopper was not destroyed"
+for attempt in 1 2 3 4 5; do
+    ctl collect 8 >/dev/null 2>&1 || true
+    ctl wait 6 >/dev/null
+    [ "$(held_count "$DIM_CARD_ITEM")" != 0 ] && break
+    ctl command "execute in minecraft:the_end run tp @s $SX.5 100 256.5" >/dev/null
+    ctl wait 12 >/dev/null
+    ctl collect 8 >/dev/null 2>&1 || true
+    ctl wait 6 >/dev/null
+    [ "$(held_count "$DIM_CARD_ITEM")" != 0 ] && break
+    ctl command "execute in minecraft:the_end run tp @s $((SX - 1)).5 101 256.5" >/dev/null
+    ctl wait 12 >/dev/null
+    [ "$(held_count "$DIM_CARD_ITEM")" != 0 ] && break
+done
+[ "$(held_count "$DIM_CARD_ITEM")" != 0 ] \
+    || fail "the copied card was never collected from the broken hopper: inventory=$(ctl inventory | jq -c '{hotbar,main}')"
+ctl select "$DIM_CARD_ITEM" >/dev/null
+ctl wait 4 >/dev/null
+NONCE=$(( ${NONCE:-0} + 1 ))
+say "rftoolspower card $NONCE"
+line=$(await_line "nonce=$NONCE")
+[ -n "$line" ] || fail "no /rftoolspower card reply for the collected copied card: $(ctl messages 8 | jq -c '.chat')"
+COPY_CARD_NET=$(printf '%s\n' "$line" | sed -n 's/.*net=\(-[0-9]*\|[0-9]*\).*/\1/p')
+echo "  the collected card in hand: $line" >&2
+[ "$COPY_CARD_NET" = 23 ] \
+    || fail "the collected copied card reads net=$COPY_CARD_NET in hand, expected 23"
+
+# A fresh cell (placed without clearing the inventory, so the collected card survives) takes
+# the copied card in slot 0 and joins the source cell's pool: net=23, one more member, the seeded 50,000.
+ctl command "gamemode creative" >/dev/null
+ctl command "give @s $DIM_SIMPLE_ITEM 1" >/dev/null
+ctl wait 8 >/dev/null
+place_held "$SX" 101 264 "$DIM_SIMPLE_ITEM"
+ctl command "gamemode survival" >/dev/null
+ctl select "$DIM_CARD_ITEM" >/dev/null
+ctl wait 2 >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $((SX - 2)).5 101 264.5" >/dev/null
+ctl wait 6 >/dev/null
+ctl look-at "$SX.5" 101.5 264.5 >/dev/null \
+    || fail "cannot aim at the fresh dimensional cell at $SX,101,264"
+ctl interact "$SX" 101 264 >/dev/null
+ctl wait 10 >/dev/null
+dim_cell_state "$SX" 101 264
+[ "$DNET" = 23 ] || fail "the fresh cell reads net=$DNET after the copied card, expected 23"
+[ "$DN" = $((DK_N0 + 1)) ] || fail "the fresh cell reads n=$DN members, expected $((DK_N0 + 1)) (the $DK_N0 before the copy, plus fresh)"
+[ "$DNETWORK" = 50000 ] || fail "the fresh cell's pool reads $DNETWORK, expected the source's seeded 50,000"
+dim_cell_state "$SX" 101 256
+[ "$DN" = $((DK_N0 + 1)) ] && [ "$DNET" = 23 ] && [ "$DNETWORK" = 50000 ] \
+    || fail "the source cell did not see the copied card's fresh member: n=$DN net=$DNET network=$DNETWORK"
+echo "  the copied card linked the fresh cell into the shared pool: net=23, n=$DN, 50,000 FE at both ends"
+ctl command "gamemode creative" >/dev/null
+ctl wait 4 >/dev/null
+
+echo "== DL: a stone is refused in the copy slot and stays server-side =="
+ctl close >/dev/null 2>&1 || true
+dim_give_cell "$SX" 101 268
+dim_cell_state "$SX" 101 268
+[ "$DCOPY_ITEM" = empty ] || fail "a fresh dimensional cell already holds a copied card: '$DCOPY_ITEM'"
+[ "$DNET" = -1 ] || fail "the stone-differential cell is linked (net=$DNET), expected -1"
+ctl command "gamemode survival" >/dev/null
+ctl command "item replace entity @s hotbar.0 with $STONE 1" >/dev/null
+ctl wait 4 >/dev/null
+ctl select 1 >/dev/null
+ctl wait 2 >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $((SX - 2)).5 101 268.5" >/dev/null
+ctl wait 6 >/dev/null
+ctl look-at "$SX.5" 101.5 268.5 >/dev/null || fail "cannot aim at the dimensional cell at $SX,101,268"
+ctl interact "$SX" 101 268 >/dev/null
+ctl wait 10 >/dev/null
+dim_cell_state "$SX" 101 268
+[ "$DCOPY_ITEM" = empty ] || fail "the stone was accepted into the copy slot: '$DCOPY_ITEM'"
+[ "$DCOPY_NET" = -1 ] || fail "a refused stone somehow copied net=$DCOPY_NET"
+[ "$DNET" = -1 ] || fail "the refused stone linked the cell: net=$DNET, expected -1"
+[ "$DNETWORK" = 0 ] || fail "the refused stone changed the store: $DNETWORK, expected 0"
+SERVER=$(server_inventory)
+case "$SERVER" in
+    *'"minecraft:stone"'*) ;;
+    *) fail "the server lost the stone: a refused click must change nothing ($SERVER)" ;;
+esac
+for cell in "$((SX - 1)) 101 268" "$SX 102 268" "$SX 101 267" "$SX 101 269"; do
+    [ "$(block_name $cell)" = minecraft:air ] \
+        || fail "the refused stone was placed against the dimensional cell at $cell ($(block_name $cell))"
+done
+echo "  a stone is refused in the copy slot, kept on the server, the cell stays unlinked and nothing placed against it"
+ctl command "gamemode creative" >/dev/null
+ctl wait 4 >/dev/null
+}
+
 if [ "${DIMCHARGE_ONLY:-0}" = 1 ]; then
     dimcell_charge_phases
 elif [ "${DIMDROP_ONLY:-0}" = 1 ]; then
     dimcell_drop_phases
+elif [ "${DIMCOPY_ONLY:-0}" = 1 ]; then
+    dimcell_copy_phases
+elif [ "$SELFTEST_DIMCOPY" = 1 ]; then
+    dimcell_copy_phases
+    fail "selftest: the dimcell-copy inversion did not fail"
 elif [ "$SELFTEST_DIMDROP" = 1 ]; then
     dimcell_drop_phases
     fail "selftest: the dimcell-drop inversion did not fail"
@@ -4506,4 +4734,4 @@ else
     dimensionalcell_phases
 fi
 
-echo "PASS: the endergenic generator's infusion carrier was accepted in its own slot (infused=256 factor=1.000), a mode-1 pearl paid the artefact's 300 FE (rfPerHit[1] x 2 x (1+2)/2, not the prose's 600), a held pearl spent 333 FE a tick ((long)(500 x (3-1)/3)) from two replies' own game-time stamps, and a stone in the slot was refused and kept server-side. Earlier: the coal generator's infusion carrier raised its burn to 750 ticks (600 + (int)(600*0.5/2)) and its rate to 90 FE a tick (60 + (long)(60*0.5)), the two info replies' own t=/energy=/burn= closing ΔE == 90 × Δburn, while the un-infused generator gave 60 × Δburn and a 600-tick burn and a stone in the infusion slot was refused and stayed server-side. Earlier: the coal generator's charge slot inserted exactly 1,000 FE a tick into a powercell item's own energy component, the two info replies' t= closing the rate, and the store fell by exactly what the item gained; a stone in that slot was refused and kept on the server. Earlier: a blazing infuser spends one catalyst and 10 FE a run on the 11th tick after its counter resets (the field is 10, the period 11 — two replies' counters close it exactly), raising the rod's quality by the catalyst's percentage of a whole 64-step stack (a nether star +1,125 on a 60,000-quality rod, redstone +375 quality and no duration), moving it to the output slot on its last step, costing exactly one catalyst and 10 of its 50,000 FE a run (a hopper-fed window proved one run every 11 ticks over several runs), infusing nothing without a catalyst, and refusing a stone; its recipe needs the parent's dimensional shard and machine frame. Earlier: a blazing agitator is a 3x3 box of blazing rods whose quality and duration climb by the square of a factor built from the neighbouring rods and whose clocks run down — three rods in a row rose 0.5176/0.5523/0.5176 a tick (the artefact's 0.2275/0.235/0.2275 adjacency factors, not a factor of 1), matched the single-precision fold of the whole box to four decimals over the window the two replies named, spent exactly 10 FE a tick of the 50,000 buffer, took exactly 100 FE a tick from a neighbour, moved finished rods to one of nine output slots unless their slot was locked, converted a plain blaze rod, refused an already-infused one and a stone, carried an agitated rod's component out through a hopper, and kept its store, locks and rods across a relaunch; its recipe needs the parent's machine frame and the absent #c:rods/blaze tag. Earlier: a blazing generator is four rod slots whose rates each climb the artefact's 1/150th-of-the-gap curve onto a 60 FE a tick ceiling over a 1,000,000 FE store — the rate over the window two replies named matched the single-precision fold to six decimals, a rod at its ceiling raised the store by exactly 60 FE per game tick, the 400-tick rod emptied its slot at its 400th tick and the rate decayed a 30th of the gap a tick until working fell and the store stopped, a doctored 999,995 FE generator clamped at 1,000,000 while still burning, the store pushed its whole 100,000 FE into a neighbour with no reserve, the rod's rftoolspower:blazing_rod_data component survived the give and the game read it back, the store and the rods survived a relaunch, a stone was refused as a rod, and the carried recipe needs the parent's machine frame. Earlier: a power level is a 0..9 redstone reading of the block it faces — at 250,000 of 500,000 FE its display face's wire read power=5 (stored * 10 / capacity, not the brief's 4), at 0 FE it read 0, at a full store it clamped to 9, the mirror state and the readout agreed, and a wire on another face stayed 0; the powerlevel refusal and the recipe's missing parent are parsed. Earlier: an ender monitor is a one-tick redstone pulse for the one generator event its mode names — the pearl's arrival lit its display face's output and a lamp beside it for exactly one sampled tick and cleared, the same shot left it silent once its mode was set to 'lost', a pearl lost at an idle destination pulsed both the 'arrived' and the 'lost' monitors, a monitor whose display points at the generator never pulsed, the modes and counters survive a relaunch, the endermonitor refusals parse, and its recipe needs the parent's machine base. Earlier: the endergenic pair fires a pearl across a 2-tick link and the destination pays rfPerHit[mode] x 2 when it lands inside the 15-tick charging window and nothing when it lands at idle; a charge with no injector makes no FE; the generator pushes all but its 2,000 FE reserve; a broken endergenic carries its store; both endergenic recipes need the parent machine frame; the enderlink refusals parse; the store and the link survive a relaunch. Earlier: a fresh cell1 is empty with six NONE faces; against a 100,000 FE generator it refuses the push until its west face is set INPUT, then takes exactly 250 FE a tick (tier1MaxRFPerTick) until the generator is empty, with the two stores adding up to the 100,000 seeded; a second cell1 beside it shares one network (3,000/1,000,000 in both), and a cell with a gap does not; a cell2 beside a cell1 joins the same network (5,000/4,500,000) while one with a gap stays alone (4,000,000) — the network is adjacency, not tier; an OUTPUT face pushes 250 FE a tick into a neighbour with nothing created or lost; the store and the face modes survive save and relaunch; a broken cell carries its own store and placing it gives it back; the power core's recipe crafts once and consumes its diamond, redstone block and three redstones, while cell1's recipe crafts nothing without the parent's machine frame; and the side command's bad face, bad mode and no-cell refusals parse as replies. Earlier still: a dimensional cell's charge slot (slot 2) charged a powercell item at exactly 30,000 FE a tick (powercellChargePerTick) out of a card-linked 100,000 FE pool over a frozen stepped window between two dimcell replies, the item holding the whole seed at rest while both linked cells read the drained pool, and a stone in that slot was refused and kept server-side"
+echo "PASS: the endergenic generator's infusion carrier was accepted in its own slot (infused=256 factor=1.000), a mode-1 pearl paid the artefact's 300 FE (rfPerHit[1] x 2 x (1+2)/2, not the prose's 600), a held pearl spent 333 FE a tick ((long)(500 x (3-1)/3)) from two replies' own game-time stamps, and a stone in the slot was refused and kept server-side. Earlier: the coal generator's infusion carrier raised its burn to 750 ticks (600 + (int)(600*0.5/2)) and its rate to 90 FE a tick (60 + (long)(60*0.5)), the two info replies' own t=/energy=/burn= closing ΔE == 90 × Δburn, while the un-infused generator gave 60 × Δburn and a 600-tick burn and a stone in the infusion slot was refused and stayed server-side. Earlier: the coal generator's charge slot inserted exactly 1,000 FE a tick into a powercell item's own energy component, the two info replies' t= closing the rate, and the store fell by exactly what the item gained; a stone in that slot was refused and kept on the server. Earlier: a blazing infuser spends one catalyst and 10 FE a run on the 11th tick after its counter resets (the field is 10, the period 11 — two replies' counters close it exactly), raising the rod's quality by the catalyst's percentage of a whole 64-step stack (a nether star +1,125 on a 60,000-quality rod, redstone +375 quality and no duration), moving it to the output slot on its last step, costing exactly one catalyst and 10 of its 50,000 FE a run (a hopper-fed window proved one run every 11 ticks over several runs), infusing nothing without a catalyst, and refusing a stone; its recipe needs the parent's dimensional shard and machine frame. Earlier: a blazing agitator is a 3x3 box of blazing rods whose quality and duration climb by the square of a factor built from the neighbouring rods and whose clocks run down — three rods in a row rose 0.5176/0.5523/0.5176 a tick (the artefact's 0.2275/0.235/0.2275 adjacency factors, not a factor of 1), matched the single-precision fold of the whole box to four decimals over the window the two replies named, spent exactly 10 FE a tick of the 50,000 buffer, took exactly 100 FE a tick from a neighbour, moved finished rods to one of nine output slots unless their slot was locked, converted a plain blaze rod, refused an already-infused one and a stone, carried an agitated rod's component out through a hopper, and kept its store, locks and rods across a relaunch; its recipe needs the parent's machine frame and the absent #c:rods/blaze tag. Earlier: a blazing generator is four rod slots whose rates each climb the artefact's 1/150th-of-the-gap curve onto a 60 FE a tick ceiling over a 1,000,000 FE store — the rate over the window two replies named matched the single-precision fold to six decimals, a rod at its ceiling raised the store by exactly 60 FE per game tick, the 400-tick rod emptied its slot at its 400th tick and the rate decayed a 30th of the gap a tick until working fell and the store stopped, a doctored 999,995 FE generator clamped at 1,000,000 while still burning, the store pushed its whole 100,000 FE into a neighbour with no reserve, the rod's rftoolspower:blazing_rod_data component survived the give and the game read it back, the store and the rods survived a relaunch, a stone was refused as a rod, and the carried recipe needs the parent's machine frame. Earlier: a power level is a 0..9 redstone reading of the block it faces — at 250,000 of 500,000 FE its display face's wire read power=5 (stored * 10 / capacity, not the brief's 4), at 0 FE it read 0, at a full store it clamped to 9, the mirror state and the readout agreed, and a wire on another face stayed 0; the powerlevel refusal and the recipe's missing parent are parsed. Earlier: an ender monitor is a one-tick redstone pulse for the one generator event its mode names — the pearl's arrival lit its display face's output and a lamp beside it for exactly one sampled tick and cleared, the same shot left it silent once its mode was set to 'lost', a pearl lost at an idle destination pulsed both the 'arrived' and the 'lost' monitors, a monitor whose display points at the generator never pulsed, the modes and counters survive a relaunch, the endermonitor refusals parse, and its recipe needs the parent's machine base. Earlier: the endergenic pair fires a pearl across a 2-tick link and the destination pays rfPerHit[mode] x 2 when it lands inside the 15-tick charging window and nothing when it lands at idle; a charge with no injector makes no FE; the generator pushes all but its 2,000 FE reserve; a broken endergenic carries its store; both endergenic recipes need the parent machine frame; the enderlink refusals parse; the store and the link survive a relaunch. Earlier: a fresh cell1 is empty with six NONE faces; against a 100,000 FE generator it refuses the push until its west face is set INPUT, then takes exactly 250 FE a tick (tier1MaxRFPerTick) until the generator is empty, with the two stores adding up to the 100,000 seeded; a second cell1 beside it shares one network (3,000/1,000,000 in both), and a cell with a gap does not; a cell2 beside a cell1 joins the same network (5,000/4,500,000) while one with a gap stays alone (4,000,000) — the network is adjacency, not tier; an OUTPUT face pushes 250 FE a tick into a neighbour with nothing created or lost; the store and the face modes survive save and relaunch; a broken cell carries its own store and placing it gives it back; the power core's recipe crafts once and consumes its diamond, redstone block and three redstones, while cell1's recipe crafts nothing without the parent's machine frame; and the side command's bad face, bad mode and no-cell refusals parse as replies. Earlier still: a dimensional cell's charge slot (slot 2) charged a powercell item at exactly 30,000 FE a tick (powercellChargePerTick) out of a card-linked 100,000 FE pool over a frozen stepped window between two dimcell replies, the item holding the whole seed at rest while both linked cells read the drained pool, and a stone in that slot was refused and kept server-side; a dimensional cell's card-copy slot (slot 1) wrote its channel 23 onto a blank card clicked into it (onUpdateSlot(1) writes getNetworkId()), the copied card came back out through a hopper under the cell and linked a fresh cell into the same 50,000 FE pool, and a stone in that slot was refused and kept server-side"

@@ -3,10 +3,16 @@
 # slice 6: the power level; slice 7: the blazing generator and rod; slice 8: the blazing agitator;
 # slice 9: the blazing infuser; slice 10: `cell3`; slice 11: the charge-item slot; slice 12: the
 # infusable upgrade factor; slice 13: the endergenic generator's infusable factors; slice 14: the
-# dimensional cell; slice 16: the dimensional cell's charge-item slot)
+# dimensional cell; slice 16: the dimensional cell's charge-item slot; slice 17: the dimensional
+# cell's card-copy slot)
 
-> **Current state (2026-12-12): dimensional-cell charge-item slot, package 0.1.16 at pin
-> `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` / mixins `e59da909…`** — slice 16 adds the cell's
+> **Current state (2026-12-12): dimensional-cell card-copy slot, package 0.1.17 at pin
+> `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` / mixins `e59da909…`** — slice 17 adds the cell's
+> card-copy slot (slot 1): a blank powercell card clicked in has the cell's current channel
+> written onto its own typed component, exactly upstream's `onUpdateSlot(1, stack)`. The
+> paragraph below is the 0.1.16 charge-slot state it supersedes:
+> dimensional-cell charge-item slot, package 0.1.16 at pin
+> `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` / mixins `e59da909…` — slice 16 adds the cell's
 > charge slot (slot 2): a powercell item there is charged at 30,000 FE a tick out of the shared
 > pool, through the same level-tick-post queue and `horizon:item_energy` carrier slice 11 proved
 > for the generator. The paragraph below is the 0.1.15 licence-fix state it supersedes:
@@ -2381,7 +2387,7 @@ screenshot): no rendered frame inspected, no visual claim made.
 | pool drain asked-first; local store when unlinked | tested (DI drains both linked cells' pool to 0; unit test pins the order) |
 | the powercell item as carrier (`horizon:item_energy`, `block_entity_data` store) | tested (DI: `cap=yes`, 0 → 60,000 → 100,000 FE read through its own handler) |
 | stone refused, stays server-side | tested (DJ) |
-| the card-copy slot (slot 1) | not ported (next slice) |
+| the card-copy slot (slot 1) | tested (slice 17, DK/DL) |
 | the GUI and renderer | not ported (client tier; gap 11) |
 
 ### Changelog for 0.1.16
@@ -2416,6 +2422,125 @@ green on tree and package, verify-sdk-package 1/1 reading the regenerated canoni
 the two rebuilds are byte-identical to it, so the adopted DI/DJ evidence stands on the current
 bytes. The four `e2e-dimcharge*` logs were copied beside the earlier legs in
 `../_shared/evidence/rftoolspower-e2e/` (they also remain in `../_shared/evidence/rftoolspower/dimcell-charge/`).
+
+## Slice 17 — the dimensional cell's card-copy slot (package 0.1.17)
+
+Gap line it comes from: slice 14's *"the card-copy slot, charge-item slot and GUI are not carried"*
+(the charge slot is slice 16; the GUI stays out of tier). Class **content**, tier **machines**: the
+reserved slot 1 becomes reachable and one component write on insert, on the existing cell. No new
+block, hook, GUI or renderer.
+
+### The gate, re-derived first (evidence `../_shared/evidence/rftoolspower/dimcell-copy-gate.log`)
+
+From the jar (`javap -c -p`, 1.21-7.0.6): `SLOT_CARD=0`, `SLOT_CARDCOPY=1`, `SLOT_CHARGEITEM=2`;
+the container factory's slot 1 is `specific(POWERCELL_CARD)` (the bytecode shows no `.in()`/`.out()`
+builder call on it — the slice-16 gate log's "slot1 specific(card).in()" is not in the bytecode);
+and `onUpdateSlot(1, stack)` is: if the stack is non-empty,
+`PowerCellCardItem.setId(stack, getNetworkId())` — the cell's **current** channel written onto the
+card's own component, whatever id it carried in; an unlinked cell writes -1. `setId` is
+`stack.set(ITEM_POWERCARD_DATA, new PowerCardData(id))`. Pin surfaces (all already used by this port
+at 0.1.16): the global `right_click_block` owner routes the four dimcell blocks to `dim_cell_click`;
+`ItemStack::set(&PowerCard, i32)` is the rod component-write pattern (`set_rod`); slot reads/writes
+run in the existing insert transaction. No part was `blocked(<symbol>)`.
+
+### What it does
+
+- **The routing** (`dim_card_route`, pure): a linked card links an empty card slot (slot 0,
+  slice 14 unchanged); a blank card — or a linked card when slot 0 is taken — copies into the
+  empty copy slot; everything else is refused. Which slot a click means is the no-GUI stand-in for
+  upstream's two GUI slots.
+- **The copy**: the held stack is cloned, counted to 1 and written `PowerCard = cell.network`
+  (`setId`), then inserted into slot 1 in the same transaction that charges the hand — a refused
+  patch leaves the hand untouched. The cell's own channel does not change.
+- **The slot in the container**: slot 1 is **output-only** — cards enter it only by click (so the
+  copy write cannot be bypassed by an automation insert) and leave it by automation, the stand-in
+  for taking the copied card out of upstream's GUI slot (the agitator's hopper pattern). Slot 0
+  stays input-only, slot 2 in/out, as before.
+- **The readout**: `/rftoolspower dimcell` gains `copy <item> x<count> (net=<id>)` (or
+  `copy empty`), read off the live slot stack's own component.
+- **Unlinked cells**: upstream would write -1 onto a card in slot 1 of an unlinked cell (identity
+  for a blank card, destructive for a linked one). The port refuses the copy instead of
+  warehousing a blank or destroying a link (recorded deviation; a linked card still links an
+  empty slot 0 of an unlinked cell, as before).
+
+### Red → green
+
+`../_shared/evidence/rftoolspower/red-dimcopy.log`: `182 passed; 4 failed`, each
+`not yet implemented: dim_card_route is not written yet`. Green: **186 passed** (4 runtime tests
+pinning the route: link an empty card slot, a blank card copies a linked cell, a linked card
+copies when slot 0 is taken, and the four refusals; the container and readout support tests updated
+for slot 1 and the `copy` field).
+
+### In game (evidence under `../_shared/evidence/rftoolspower/dimcell-copy/` and `../_shared/evidence/rftoolspower-e2e/`)
+
+Built with the launcher at the pin: two-mod e2e `native-11cd443-4b326a1a869b`
+(`rfpowerharness` 0.1.0 + `rftoolspower` 0.1.17, left_out []).
+
+| log | verdict |
+|---|---|
+| `e2e-dimcopy-only.log` | **PASS**, `EXIT:0` — DK/DL focused |
+| `e2e-dimcopy-selftest.log` | `FAIL: selftest: the copied card reads net=23 (artefact: 23 — onUpdateSlot(1) writes getNetworkId()), so asserting the blank -1 fails — the assertion is alive`, `EXIT:1` |
+| `e2e-dimcopy-control.log` | `FAIL: ctl place at 302,101,0 failed: {"error":"no rftoolspower:coalgenerator in the inventory"}`, `EXIT:1` |
+| `e2e-dimcopy.log` | **PASS**, `EXIT:0` — the whole port A–DL in one run, slice-16's DI/DJ legs included (DK reads its member count relative to the pre-copy count and pulls DI's leftover charge item out first, so both contexts pass) |
+
+| phase | what it asserts (observed) |
+|---|---|
+| DK | a net=23 simple cell seeded to 50,000 FE (`copy empty` before), a blank card (`powercard_data={id:-1}`) clicked into slot 1 in survival: the live slot stack reads back `copy rftoolspower:powercell_card x1 (net=23)`, the cell still `net=23 n=1` at 50,000 FE. A hopper under the cell pulls the copied card out (its `Items` carry `powercard_data: {id: 23}` and the slot reads empty); the hopper is broken over a support stone, the physical card collected and read in hand (`Card: item=rftoolspower:powercell_card net=23`) — no re-given card anywhere in the chain. Clicked into a fresh simple cell it reads `net=23 n=2 network=50000/500000`, and the source cell reads the same pair and pool |
+| DL | a stone clicked on a fresh cell: copy slot stays `empty` (net=-1), the cell stays unlinked at 0 FE, the stone stays in the **server's** inventory, and no stone is placed on its west, top, north or south face |
+
+Counterfactual: `SELFTEST=dimcell-copy` asserts the blank -1 in DK and fails naming the observed
+23, so the copy assertion can fail; the DK pre-click `copy empty` read and DL are its differentials,
+and the control leg proves DK is not vacuous. Headless (`--offscreen`, no screenshot): no rendered
+frame inspected, no visual claim made.
+
+### Engines traps this slice cost (measured, not read)
+
+1. **A hopper broken over the void loses its contents.** The hopper sits in the floor hole (y=100)
+   over the End void; the first DK attempt destroyed it and the copied card fell through the hole
+   and was never collected. A stone at y=99 under it catches the spill; the card is then collected
+   from inside the hole.
+2. **SNBT renders `id: 23` with a space.** The hopper poll first grepped `id:23`.
+3. **DI's leftover charge item keeps draining the shared pool.** In the full run, DI's charged
+   powercell stays in cell 240's slot 2 and draws 30,000 FE a tick from the net=23 pool forever;
+   DK's seeded 50,000 read back as local 0 within two ticks. DK pulls that item out through a
+   hopper under cell 240 first (skipped in the focused run, where no cell stands there).
+4. **The remote slot runner pulls stale evidence back over canonical log names** (its synced copy
+   of `sdk-clippy.log`/`sdk-test.log` is a November file): logs captured under fresh suffixed
+   names survive; the canonical copies are made after the last forwarded run. The canonical test
+   log was re-run scoped-local for the same reason (the remote copy's `.hmod` is excluded from
+   sync, so its `PACKAGE` line cannot name the delivered bytes), and the e2e legs ran scoped-local
+   because the forwarded runner cannot see the local exported game/ctl the script launches.
+
+### Coverage of the card-copy slot (slice 17)
+
+| family | state |
+|---|---|
+| slot 1 (`SLOT_CARDCOPY`), click-in, output-only, every face | tested (DK click + hopper pull-out; unit test pins the container) |
+| `onUpdateSlot(1)`: write the cell's current networkId onto the inserted card | tested (DK: blank -1 reads back net=23 off the live slot stack; unit tests pin the route) |
+| slot 0 link unchanged (linked card, empty slot 0) | tested (DA–DE legs in the full run; DK's fresh-cell link of the copied card) |
+| the copied card links a fresh cell into the shared pool | tested (DK: fresh cell net=23 n=2, pool 50,000 at both ends, parsed) |
+| stone refused in slot 1, stays server-side | tested (DL) |
+| unlinked cell copies nothing | tested by the route's unit tests (upstream writes -1; port refuses — deviation above); DL's cell is unlinked with a stone, not a card |
+| the GUI and renderer | not ported (client tier; gap 11) |
+
+### Changelog for 0.1.17
+
+> The dimensional cell gains its card-copy slot (slot 1): a blank powercell card clicked in has
+> the cell's current channel written onto its own typed component (upstream's `onUpdateSlot(1,
+> stack)` → `PowerCellCardItem.setId(stack, getNetworkId())`), so it leaves the cell linked to
+> that channel. The copy slot is output-only (click-in, automation-out — this port's stand-in for
+> upstream's GUI slot), and the dimcell readout names the copied card and its channel. Version
+> 0.1.17.
+
+### Artifact (0.1.17)
+
+| File | Size | SHA-256 | Entries |
+|---|---:|---|---:|
+| `rftoolspower.hmod` (port root) | 237,990 B | `257d77a06568ae74c3c76c7954a12c7519fb1009826247dd41d3a550042da8b3` | 194 |
+
+Built twice (`cmp` identical, no packed Cargo.lock), check and fits green at pin 11cd443,
+verify-sdk-package 1/1, licence check green on tree and package, and the in-game legs ran on these
+bytes. The 0.1.16 artifact was 236,069 B at the same pin.
 
 ## Gaps (the rest of the mod)
 
@@ -2479,8 +2604,8 @@ bytes. The four `e2e-dimcharge*` logs were copied beside the earlier legs in
     `/rftoolspower infuser` readout; its GUI is not carried). Still open in this family: the
     **GUIs** of the three blazing machines, the **rod's tooltip**, and the **infusable factor**
     (gap 3). **The rest of the mod:** the dimensional cell (with its card-linked
-    networks — ported in slice 14, its item payload in slice 15 and its charge-item slot in
-    slice 16; still open: the card-copy slot and the GUI), the power level's **renderer** (`PowerLevelRenderer`: the ten `powerlevel_N`
+    networks — ported in slice 14, its item payload in slice 15, its charge-item slot in
+    slice 16 and its card-copy slot in slice 17; still open: the GUI), the power level's **renderer** (`PowerLevelRenderer`: the ten `powerlevel_N`
     textures) and the blazing generator's GUI and TOP/Jade drivers. The power monitor is ported in
     slice 2 and the endergenic pair in slice 4.
 
@@ -2598,7 +2723,7 @@ bytes. The four `e2e-dimcharge*` logs were copied beside the earlier legs in
 | the smart wrench, the GUI, the powercell card | not ported (gap 9) |
 | the connected-cell `upper`/`lower` models and the animated glow | not ported (the documented simplification) |
 
-Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review (slices 1–15; slice 15 read the artefact's data-copy path first, kept the payload/restore rule as two pure `#[must_use]` functions tested red-first with exact field names, fixed the pin's missing cell drop inside the one `block_drops` branch with registration-resolved item keys, and re-read every gate's `PACKAGE` sha; slice 14 kept the tier capacities/rates and the card-link rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]`, named the channel registry type instead of silencing `clippy::type_complexity`, and re-read the package sha in every gate log; slice 13 kept the two endergenic float rules in `runtime.rs` as pure functions tested red-first, carried the artefact's single-precision truncating casts with narrow `#[expect(…, reason = …)]`, moved the click to the single global owner so a stone is never placed, and re-read every gate's `PACKAGE` sha; slice 12 kept both infusion rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]` with the artefact's float arithmetic as the source and narrow `#[expect(…, reason = …)]` for the two truncating casts, folded the carrier and its level into one semantic argument when clippy counted eight, and re-read every gate's `PACKAGE` sha; slice 11 kept the charge rule in `runtime.rs` as a pure `charge_step` tested red-first; slice 9 followed the vendored `rust-best-practices` checks `cargo fmt` / `clippy -D warnings` / `cargo test`, its `#[must_use]`/`expect`-with-reason habits, the "group the arguments into a semantic type" rule for the readout, and `set -euo pipefail` in the gate script; the 2026-12-12 licence-fix + recut slice touched no Rust (runtime byte-identical), wrote the package-content licence check test-first (red on the pre-fix tree and package, green on the tree and the built package), root-caused the two-mod SDK_BASE build failure before fixing the harness, and re-read every gate exit and PACKAGE sha before recording; slice 16 gated the route first from the jar (slot 2, 30,000 FE a tick, no card required, pool when linked), kept the charge and pool-drain rules as pure `#[must_use]` functions in `runtime.rs` tested red-first, reused slice 11's level-tick-post queue and item-energy carrier instead of a second mechanism, measured the 30,000-a-tick window frozen between two replies' own `t=` stamps, and re-read every gate exit and PACKAGE sha before recording)
+Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review (slices 1–15; slice 15 read the artefact's data-copy path first, kept the payload/restore rule as two pure `#[must_use]` functions tested red-first with exact field names, fixed the pin's missing cell drop inside the one `block_drops` branch with registration-resolved item keys, and re-read every gate's `PACKAGE` sha; slice 14 kept the tier capacities/rates and the card-link rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]`, named the channel registry type instead of silencing `clippy::type_complexity`, and re-read the package sha in every gate log; slice 13 kept the two endergenic float rules in `runtime.rs` as pure functions tested red-first, carried the artefact's single-precision truncating casts with narrow `#[expect(…, reason = …)]`, moved the click to the single global owner so a stone is never placed, and re-read every gate's `PACKAGE` sha; slice 12 kept both infusion rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]` with the artefact's float arithmetic as the source and narrow `#[expect(…, reason = …)]` for the two truncating casts, folded the carrier and its level into one semantic argument when clippy counted eight, and re-read every gate's `PACKAGE` sha; slice 11 kept the charge rule in `runtime.rs` as a pure `charge_step` tested red-first; slice 9 followed the vendored `rust-best-practices` checks `cargo fmt` / `clippy -D warnings` / `cargo test`, its `#[must_use]`/`expect`-with-reason habits, the "group the arguments into a semantic type" rule for the readout, and `set -euo pipefail` in the gate script; the 2026-12-12 licence-fix + recut slice touched no Rust (runtime byte-identical), wrote the package-content licence check test-first (red on the pre-fix tree and package, green on the tree and the built package), root-caused the two-mod SDK_BASE build failure before fixing the harness, and re-read every gate exit and PACKAGE sha before recording; slice 16 gated the route first from the jar (slot 2, 30,000 FE a tick, no card required, pool when linked), kept the charge and pool-drain rules as pure `#[must_use]` functions in `runtime.rs` tested red-first, reused slice 11's level-tick-post queue and item-energy carrier instead of a second mechanism, measured the 30,000-a-tick window frozen between two replies' own `t=` stamps, and re-read every gate exit and PACKAGE sha before recording; slice 17 gated the copy slot first from the jar (`onUpdateSlot(1)` writes `getNetworkId()` onto any inserted card; slot 1's definition carries no `.in()`/`.out()` call), kept the click routing as one pure `#[must_use]` function (`dim_card_route`) tested red-first, wrote the channel onto the clicked stack inside its insert transaction (never a chat command), measured the hopper pull-out and the collected card's component in game, root-caused the void-fall collection loss before fixing the harness, and re-read every gate exit and PACKAGE sha before recording)
 
 ## Verification (slice 15 run — every compile gate forwarded to `AdLf-PC`)
 
@@ -2732,25 +2857,19 @@ artifact (141,168 B, `26485b9a…`, 105 entries) is the slice-6 record; the 0.1.
 
 ## Next slice
 
-- **Family:** the dimensional cell's **card-copy slot** (`SLOT_CARDCOPY`, slot 1 — reserved-empty
-  since slice 16): upstream's `onUpdateSlot(1, stack)` writes the cell's current `networkId` onto
-  a non-empty card stack inserted there (`PowerCellCardItem.setId(stack, getNetworkId())`), so a
-  blank card leaves the cell linked to its channel. Gate first from the jar (which card ids it
-  accepts, and whether an unlinked cell copies -1), then implement as one more click route on the
-  existing cell — the typed component write stays on the stack, never a chat command.
-- **Gap line it comes from:** slice 14's *"the card-copy slot, charge-item slot and GUI are not
-  carried"* (the charge slot is now slice 16); gap 11's tail. The GUIs, renderers and 5-second HUD
-  window (gaps 4/5/6/10/11) are `client` and stay out of tier.
-- **Why it fits the tier:** one reserved slot becomes reachable and one component write on insert
-  — no new block, hook, GUI or renderer. The card, its typed component and the channel binding are
-  already carried (slice 14).
-- **In-game assertion that would prove it:** link a simple cell to channel 23 by clicking its
-  `{id:23}` card in (slot 0), click a **blank** card (`powercard_data={id:-1}`) into slot 1, and
-  read the copy card's component back off the live slot stack as net=23 (via a readout field or
-  the retrieved stack's typed component — never a command-set link); click that copied card into a
-  fresh cell and read net=23 with the pair sharing one pool. A stone in slot 1 stays server-side
-  and copies nothing. `SELFTEST=dimcell-copy` inverts the copied id and exits 1.
-- **If the queue must move elsewhere:** re-check the `blocked(parent-absent)` dimcell_simple /
-  dimensionalcell recipes in a game that also carries `rftoolsbase` (its port now carries
-  `machine_frame`, tested there; `infused_diamond` is still absent, so the advanced recipe stays
-  `blocked(rftoolsbase:infused_diamond-absent)`) — recipes dispatchable without a new machine family.
+- **Family:** re-check the `blocked(parent-absent)` dimensional-cell recipes in a game that also
+  carries `rftoolsbase`: the `rftoolsbase` port now carries `machine_frame` (tested there), so
+  `dimensionalcell_simple` and `dimensionalcell` (whose centres are `machine_frame`) may craft
+  with both packages installed. The advanced recipe additionally needs `infused_diamond`, which
+  is still absent, so it stays `blocked(rftoolsbase:infused_diamond-absent)`.
+- **Gap line it comes from:** slice 14's coverage row *"the three cell recipes —
+  `blocked(parent-absent)` (DE: no `rftoolsbase:machine_frame` / `infused_diamond` in this build)"*
+  and gap 11's tail. The GUIs, renderers and 5-second HUD window (gaps 4/5/6/10/11) are `client`
+  and stay out of tier.
+- **Why it fits the tier:** no new machine family — the carried recipes, blocks and items already
+  exist; only the two-package build and the crafting assertions change.
+- **In-game assertion that would prove it:** in the two-package game, craft
+  `dimensionalcell_simple` from its carried pattern and assert the output id `rftoolspower:dimensionalcell_simple`
+  in the crafting result and the ingredients consumed (the DE phase's stone-centre pattern crafts
+  nothing here — the differential); `SELFTEST=dimcell-recipes` inverts the result id and exits 1.
+  The advanced recipe still crafts nothing without `infused_diamond`.
