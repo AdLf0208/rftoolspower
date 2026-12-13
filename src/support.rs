@@ -7807,4 +7807,46 @@ mod tests {
             vec!["rftoolspower infuser <pos:block_pos> [nonce:word]"]
         );
     }
+
+    // Slice 18 — the carried cell recipes must stay the recipes `dimcell_recipe` pins:
+    // the data file is what the game crafts from, the runtime spec is what the tests pin.
+    #[test]
+    fn the_carried_simple_cell_recipe_matches_the_runtime_spec() {
+        let json = include_str!("../data/rftoolspower/recipe/dimensionalcell_simple.json");
+        let recipe = crate::runtime::dimcell_recipe(crate::runtime::DimTier::Simple)
+            .expect("the simple recipe is carried");
+        assert!(
+            json.contains(recipe.result_id),
+            "the result id in the carried recipe: {json}"
+        );
+        for (item, _) in recipe.ingredients {
+            assert!(
+                json.contains(item),
+                "{item} must be an ingredient of the carried recipe: {json}"
+            );
+        }
+        for row in ["RdR", "qFq"] {
+            assert!(
+                json.contains(row),
+                "pattern row {row} in the carried recipe"
+            );
+        }
+    }
+
+    #[test]
+    fn the_carried_normal_cell_recipe_matches_the_runtime_spec() {
+        let json = include_str!("../data/rftoolspower/recipe/dimensionalcell.json");
+        let recipe = crate::runtime::dimcell_recipe(crate::runtime::DimTier::Normal)
+            .expect("the normal recipe is carried");
+        assert!(
+            json.contains(recipe.result_id),
+            "the result id in the carried recipe: {json}"
+        );
+        for (item, _) in recipe.ingredients {
+            assert!(
+                json.contains(item),
+                "{item} must be an ingredient of the carried recipe: {json}"
+            );
+        }
+    }
 }

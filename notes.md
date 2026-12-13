@@ -4,9 +4,14 @@
 # slice 9: the blazing infuser; slice 10: `cell3`; slice 11: the charge-item slot; slice 12: the
 # infusable upgrade factor; slice 13: the endergenic generator's infusable factors; slice 14: the
 # dimensional cell; slice 16: the dimensional cell's charge-item slot; slice 17: the dimensional
-# cell's card-copy slot)
+# cell's card-copy slot; slice 18: the dimensional cells' recipes in a two-package game)
 
-> **Current state (2026-12-12): dimensional-cell card-copy slot, package 0.1.17 at pin
+> **Current state (2026-12-13): dimensional-cell recipes two-package, package 0.1.18 at pin
+> `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` / mixins `e59da909…`** — slice 18 proves the simple
+> and normal cell recipes craft with rftoolsbase's content loaded beside this package (the
+> advanced recipe stays `blocked(rftoolsbase:infused_diamond-absent)`). The paragraph below is
+> the 0.1.17 card-copy state it supersedes:
+> dimensional-cell card-copy slot, package 0.1.17 at pin
 > `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` / mixins `e59da909…`** — slice 17 adds the cell's
 > card-copy slot (slot 1): a blank powercell card clicked in has the cell's current channel
 > written onto its own typed component, exactly upstream's `onUpdateSlot(1, stack)`. The
@@ -2121,7 +2126,8 @@ generator (and that no dimensional cell item exists there).
 | the shared store across distance | tested (DB/DC: z=204 and z=208, four blocks apart, one pool) |
 | the unlinked differential | tested (DB/DC: the z=212 cell stays `n=1`, `net=-1`, `0/250,000` and 0 FE) |
 | the card's plain recipe | tested (DE: crafted once, ingredients consumed) |
-| the three cell recipes | `blocked(parent-absent)` (DE: no `rftoolsbase:machine_frame` / `infused_diamond` in this build) |
+| the simple + normal cell recipes | tested (slice 18, DM: both craft x1 with rftoolsbase's content loaded, ingredients consumed exactly; DN stone-centre differential empty) |
+| the advanced cell recipe | `blocked(rftoolsbase:infused_diamond-absent)` (slice 18 gate: 0 hits in the parent package; DN proves the pattern crafts nothing with diamond substitutes) |
 | the cell's store and channel on a broken item | tested (slice 15, DF/DG/DH) |
 | the cell's charge-item slot (slot 2, 30,000 FE a tick from the pool) | tested (slice 16, DI/DJ) |
 | the cell's GUI and renderer | not ported (client tier; gap 11) |
@@ -2542,6 +2548,105 @@ Built twice (`cmp` identical, no packed Cargo.lock), check and fits green at pin
 verify-sdk-package 1/1, licence check green on tree and package, and the in-game legs ran on these
 bytes. The 0.1.16 artifact was 236,069 B at the same pin.
 
+## Slice 18 — the dimensional cells' recipes, two-package (package 0.1.18)
+
+Gap line it comes from: slice 14's coverage row *"the three cell recipes —
+`blocked(parent-absent)`"* and slice 17's Next slice. Class **content**, tier **machines**: no new
+block or hook — the carried recipes already exist; what changes is the game they are proven in
+(rftoolsbase's content loaded beside this package) and a pure recipe spec in `runtime.rs`.
+
+### The gate, re-derived first (evidence `../_shared/evidence/rftoolspower/dimcell-recipes-gate.log`)
+
+From the jar (`rftoolspower-1.21-7.0.6.jar`, sha256 `259ebd61…`):
+`dimensionalcell_simple` is `RdR/qFq/RdR` — 4 `minecraft:redstone_block`, 2 `minecraft:diamond`,
+2 `minecraft:quartz`, centre `F` = `rftoolsbase:machine_frame` — result
+`rftoolspower:dimensionalcell_simple` x1. The port's carried JSON matches the jar's semantically
+(normalised compare in the gate log: match True for all three cells). `dimensionalcell` (normal)
+is `RdR/PFP/ReR` with the same frame centre. `dimensionalcell_advanced` is `R*R/*K*/R*R` with
+`*` = `rftoolsbase:infused_diamond` x4 and `K` = `rftoolspower:dimensionalcell`.
+
+The parent evidence (rftoolsbase tree read-only): its on-disk package
+(`rftoolsbase.hmod` 0.2.2, 40,089 B, sha256 `4e09f4f8…`) carries `machine_frame` (item
+declaration, model, recipe; 11 text hits) and **no** `infused_diamond` (0 hits in every text
+entry, no such path in the tree). Verdicts: simple + normal **present** via the parent frame;
+advanced **`blocked(rftoolsbase:infused_diamond-absent)`**, re-verified.
+
+Two-package load route (measured, probe logs in `dimcell-recipes/`): passing the shipped
+`rftoolsbase.hmod` itself as `--dev-mod` does **not** register the item ("Unknown item
+'rftoolsbase:machine_frame'" — its `[native]` pin `0a875da` is retired and refused at 11cd443).
+The harness therefore unpacks a scratch copy of the parent package with only `assets/`+`data/`
+and the `[native]` table stripped from the copy's manifest, and loads that content `.hmod` as
+a second `--dev-mod` in every launch (the tree is never edited; `machine_frame` is a plain data
+item, so its content registration is the surface the recipes bind to). At the pin, `--dev-mod`
+content packages are always on (`selection::content_packages_read`: not-native + dev).
+
+### Red → green
+
+`../_shared/evidence/rftoolspower/red-dimcell-recipes.log`: `186 passed; 4 failed`, each
+`not yet implemented: dimcell_recipe / dimcell_recipe_crafts is not written yet`. Green:
+**192 passed** — 4 runtime tests pin `dimcell_recipe` (simple: 4 redstone blocks, 2 diamonds,
+2 quartz, 1 frame → simple x1; normal: 4/1/2/1/1 → normal x1; advanced/creative `None` under
+`DIM_CELL_ADVANCED_BLOCKER`), the stone-centre differential (`dimcell_recipe_crafts`), plus
+2 support tests tying the spec to the carried recipe JSONs.
+
+### In game (evidence under `../_shared/evidence/rftoolspower/dimcell-recipes/` and `../_shared/evidence/rftoolspower-e2e/`)
+
+Built with the launcher at the pin: two-mod e2e `native-11cd443-790458598f6d`
+(`rfpowerharness` 0.1.0 + `rftoolspower` 0.1.18), plus the parent content `.hmod` as
+`--dev-mod` on every launch. Headless (`--offscreen`, no screenshot): no visual claim.
+
+| log | verdict |
+|---|---|
+| `e2e-dimrecipes-only.log` | **PASS**, `EXIT:0` — A–BS inline + DM/DN focused |
+| `e2e-dimrecipes.log` | **PASS**, `EXIT:0` — the whole port A–DL + DM/DN in one run (DI/DJ/DK/DL same run, relative counts per slice 17) |
+| `e2e-dimrecipes-selftest.log` | `FAIL: selftest: the simple recipe crafted 'rftoolspower:dimensionalcell_simple' (artefact: … x1), so asserting rftoolspower:dimensionalcell fails — the assertion is alive`, `EXIT:1` |
+| `e2e-dimrecipes-control.log` | `FAIL: ctl place at 302,101,0 failed: {"error":"no rftoolspower:coalgenerator in the inventory"}`, `EXIT:1` |
+
+| phase | what it asserts (observed) |
+|---|---|
+| DM | parent gate in game (`give rftoolsbase:machine_frame` → held x1, else the leg fails naming the missing parent), then the exact simple pattern crafts result slot `rftoolspower:dimensionalcell_simple`, parked x1 in the inventory with **every ingredient at exactly 0 left** (given exact counts first); the normal pattern then crafts `rftoolspower:dimensionalcell` x1, likewise consumed exactly |
+| DN | the same simple pattern with a stone in the frame's cell: result slot **empty** (parsed) — the differential; the advanced pattern `R*R/*K*/R*R` with plain diamonds in the `*` cells and a real `dimensionalcell` centre: result slot **empty** — `infused_diamond` absent is load-bearing, not assumed |
+
+Counterfactual: `SELFTEST=dimcell-recipes` asserts the normal id in DM's result slot and fails
+naming the observed simple id, so the result-id assertion can fail; DN's stone pattern is DM's
+differential.
+
+### Coverage of the cell recipes (slice 18)
+
+| family | state |
+|---|---|
+| `dimensionalcell_simple` recipe (frame centre) | tested (DM: result id + x1 parsed off the result slot and the inventory; ingredients consumed exactly; unit tests pin the spec and the carried JSON) |
+| `dimensionalcell` recipe (frame centre) | tested (DM second pattern, same assertions) |
+| `dimensionalcell_advanced` recipe | `blocked(rftoolsbase:infused_diamond-absent)` (gate: 0 hits in the parent package; DN: pattern with diamond substitutes crafts nothing) |
+| `dimensionalcell_creative` | no recipe upstream (jar carries none) — not applicable |
+| stone-centre differential | tested (DN empty result slot; DE's single-package stone patterns still craft nothing in the full run) |
+
+### Changelog for 0.1.18
+
+> The dimensional cells' recipes are proven in a two-package game: with rftoolsbase's content
+> loaded beside this package, `dimensionalcell_simple` crafts x1 from exactly 4 redstone
+> blocks, 2 diamonds, 2 quartz and a machine frame, and `dimensionalcell` likewise (4 redstone
+> blocks, 1 diamond, 2 prismarine shards, a frame, 1 emerald) — result ids parsed and every
+> ingredient consumed. The advanced recipe stays
+> blocked(rftoolsbase:infused_diamond-absent): a plain diamond in its cells crafts nothing.
+> Version 0.1.18.
+
+### Artifact (0.1.18)
+
+| File | Size | SHA-256 | Entries |
+|---|---:|---|---:|
+| `rftoolspower.hmod` (port root) | 239,785 B | `00390120b1bc17d03395156ae032753fb1331457cb014fccf83fc71d2ad26158` | 194 |
+
+Built twice forwarded (`cmp` identical, no packed Cargo.lock), check and fits green at pin
+11cd443, verify-sdk-package 1/1 (192 tests), licence check green on tree and package, and all
+in-game legs ran on these bytes. The 0.1.17 artifact was 237,990 B at the same pin.
+
+Build coordination: `BUILD_LOCAL` unset (forwarded) for test/clippy/fmt/build/check/fits; the
+canonical test/clippy/fmt logs were re-run scoped-local because the remote runner's synced copy
+excludes `*.hmod` (its `PACKAGE` line cannot name the delivered bytes — slice-17 precedent),
+and the e2e legs ran scoped-local after the forwarded attempts failed at the exact slice-17
+step (`set CTL= to the horizon-ctl of this pin`, logged in `dimcell-recipes/`).
+
 ## Gaps (the rest of the mod)
 
 1. ~~**The FE push into a neighbour**~~ — **ported in slice 2**: `handleSendingEnergy` offers
@@ -2560,10 +2665,12 @@ bytes. The 0.1.16 artifact was 236,069 B at the same pin.
    keeps upstream's default `IGNORED` (the machine always runs) and has no toggle.
 5. **The `lit=true` glow layer and the animated `coalgenerator_glow.png`** (see the deviations).
 6. **The comparator output** (`ComparatorBlockEntity` on the buffer) and the TOP/Jade integration.
-7. **The recipe's crafting in this build** — `blocked(rftoolsbase:machine_frame-absent)`: the parent
-   package is a second `.hmod` the launcher cannot load beside this one in the e2e instance, so the
-   leg proves the pattern crafts nothing without it (the `rftoolsstorage` precedent). With both
-   packages installed the recipe crafts as upstream's.
+7. **The coal generator recipe's crafting** — the centre is `rftoolsbase:machine_frame`. Slice 18
+   proved the two-package route (parent content loaded as a second `--dev-mod`) and crafted the
+   dimensional cells' recipes with it, but this recipe's own craft is not yet asserted: phase M
+   still proves only the stone-centre differential. Its other ingredients are vanilla, so it is
+   the next recipe re-check candidate (see Next slice); recipes also naming
+   `rftoolsbase:infused_enderpearl` stay `blocked(rftoolsbase:infused_enderpearl-absent)` per part.
 8. **The fuel slot's items do not ride on a broken generator's item.** The `block_entity_data`
    payload is the saved compound (the store); the engine keeps container items apart from it, and
    upstream copies them through its own `item_inventory` component. A user notices: a broken
@@ -2723,7 +2830,7 @@ bytes. The 0.1.16 artifact was 236,069 B at the same pin.
 | the smart wrench, the GUI, the powercell card | not ported (gap 9) |
 | the connected-cell `upper`/`lower` models and the animated glow | not ported (the documented simplification) |
 
-Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review (slices 1–15; slice 15 read the artefact's data-copy path first, kept the payload/restore rule as two pure `#[must_use]` functions tested red-first with exact field names, fixed the pin's missing cell drop inside the one `block_drops` branch with registration-resolved item keys, and re-read every gate's `PACKAGE` sha; slice 14 kept the tier capacities/rates and the card-link rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]`, named the channel registry type instead of silencing `clippy::type_complexity`, and re-read the package sha in every gate log; slice 13 kept the two endergenic float rules in `runtime.rs` as pure functions tested red-first, carried the artefact's single-precision truncating casts with narrow `#[expect(…, reason = …)]`, moved the click to the single global owner so a stone is never placed, and re-read every gate's `PACKAGE` sha; slice 12 kept both infusion rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]` with the artefact's float arithmetic as the source and narrow `#[expect(…, reason = …)]` for the two truncating casts, folded the carrier and its level into one semantic argument when clippy counted eight, and re-read every gate's `PACKAGE` sha; slice 11 kept the charge rule in `runtime.rs` as a pure `charge_step` tested red-first; slice 9 followed the vendored `rust-best-practices` checks `cargo fmt` / `clippy -D warnings` / `cargo test`, its `#[must_use]`/`expect`-with-reason habits, the "group the arguments into a semantic type" rule for the readout, and `set -euo pipefail` in the gate script; the 2026-12-12 licence-fix + recut slice touched no Rust (runtime byte-identical), wrote the package-content licence check test-first (red on the pre-fix tree and package, green on the tree and the built package), root-caused the two-mod SDK_BASE build failure before fixing the harness, and re-read every gate exit and PACKAGE sha before recording; slice 16 gated the route first from the jar (slot 2, 30,000 FE a tick, no card required, pool when linked), kept the charge and pool-drain rules as pure `#[must_use]` functions in `runtime.rs` tested red-first, reused slice 11's level-tick-post queue and item-energy carrier instead of a second mechanism, measured the 30,000-a-tick window frozen between two replies' own `t=` stamps, and re-read every gate exit and PACKAGE sha before recording; slice 17 gated the copy slot first from the jar (`onUpdateSlot(1)` writes `getNetworkId()` onto any inserted card; slot 1's definition carries no `.in()`/`.out()` call), kept the click routing as one pure `#[must_use]` function (`dim_card_route`) tested red-first, wrote the channel onto the clicked stack inside its insert transaction (never a chat command), measured the hopper pull-out and the collected card's component in game, root-caused the void-fall collection loss before fixing the harness, and re-read every gate exit and PACKAGE sha before recording)
+Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review (slices 1–15; slice 15 read the artefact's data-copy path first, kept the payload/restore rule as two pure `#[must_use]` functions tested red-first with exact field names, fixed the pin's missing cell drop inside the one `block_drops` branch with registration-resolved item keys, and re-read every gate's `PACKAGE` sha; slice 14 kept the tier capacities/rates and the card-link rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]`, named the channel registry type instead of silencing `clippy::type_complexity`, and re-read the package sha in every gate log; slice 13 kept the two endergenic float rules in `runtime.rs` as pure functions tested red-first, carried the artefact's single-precision truncating casts with narrow `#[expect(…, reason = …)]`, moved the click to the single global owner so a stone is never placed, and re-read every gate's `PACKAGE` sha; slice 12 kept both infusion rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]` with the artefact's float arithmetic as the source and narrow `#[expect(…, reason = …)]` for the two truncating casts, folded the carrier and its level into one semantic argument when clippy counted eight, and re-read every gate's `PACKAGE` sha; slice 11 kept the charge rule in `runtime.rs` as a pure `charge_step` tested red-first; slice 9 followed the vendored `rust-best-practices` checks `cargo fmt` / `clippy -D warnings` / `cargo test`, its `#[must_use]`/`expect`-with-reason habits, the "group the arguments into a semantic type" rule for the readout, and `set -euo pipefail` in the gate script; the 2026-12-12 licence-fix + recut slice touched no Rust (runtime byte-identical), wrote the package-content licence check test-first (red on the pre-fix tree and package, green on the tree and the built package), root-caused the two-mod SDK_BASE build failure before fixing the harness, and re-read every gate exit and PACKAGE sha before recording; slice 16 gated the route first from the jar (slot 2, 30,000 FE a tick, no card required, pool when linked), kept the charge and pool-drain rules as pure `#[must_use]` functions in `runtime.rs` tested red-first, reused slice 11's level-tick-post queue and item-energy carrier instead of a second mechanism, measured the 30,000-a-tick window frozen between two replies' own `t=` stamps, and re-read every gate exit and PACKAGE sha before recording; slice 17 gated the copy slot first from the jar (`onUpdateSlot(1)` writes `getNetworkId()` onto any inserted card; slot 1's definition carries no `.in()`/`.out()` call), kept the click routing as one pure `#[must_use]` function (`dim_card_route`) tested red-first, wrote the channel onto the clicked stack inside its insert transaction (never a chat command), measured the hopper pull-out and the collected card's component in game, root-caused the void-fall collection loss before fixing the harness, and re-read every gate exit and PACKAGE sha before recording; slice 18 gated the cell recipes first from the jar plus the parent package (machine_frame present, infused_diamond 0 hits), kept the recipe spec as pure `#[must_use]` functions (`dimcell_recipe`, `dimcell_recipe_crafts`) tested red-first and tied to the carried JSONs by support tests, proved the shipped parent .hmod refuses to register its item at this pin and built the scratch content copy instead (tree untouched), and re-read every gate exit and PACKAGE sha before recording)
 
 ## Verification (slice 15 run — every compile gate forwarded to `AdLf-PC`)
 
@@ -2857,19 +2964,19 @@ artifact (141,168 B, `26485b9a…`, 105 entries) is the slice-6 record; the 0.1.
 
 ## Next slice
 
-- **Family:** re-check the `blocked(parent-absent)` dimensional-cell recipes in a game that also
-  carries `rftoolsbase`: the `rftoolsbase` port now carries `machine_frame` (tested there), so
-  `dimensionalcell_simple` and `dimensionalcell` (whose centres are `machine_frame`) may craft
-  with both packages installed. The advanced recipe additionally needs `infused_diamond`, which
-  is still absent, so it stays `blocked(rftoolsbase:infused_diamond-absent)`.
-- **Gap line it comes from:** slice 14's coverage row *"the three cell recipes —
-  `blocked(parent-absent)` (DE: no `rftoolsbase:machine_frame` / `infused_diamond` in this build)"*
-  and gap 11's tail. The GUIs, renderers and 5-second HUD window (gaps 4/5/6/10/11) are `client`
-  and stay out of tier.
-- **Why it fits the tier:** no new machine family — the carried recipes, blocks and items already
-  exist; only the two-package build and the crafting assertions change.
+- **Family:** re-check the remaining parent-centred carried recipes in the two-package harness
+  slice 18 built, starting with the coal generator's own recipe (centre
+  `rftoolsbase:machine_frame`, other ingredients vanilla), then gate each further recipe per
+  part (monitor needs `machine_base`; endergenic also `infused_enderpearl` +
+  `#c:ender_pearls`; infuser also `dimensionalshard` + `#c:rods/blaze` + `#c:ingots/iron` —
+  absent parts stay `blocked(<symbol>)`).
+- **Gap line it comes from:** gap 7 above (the generator recipe's crafting, still only the
+  stone differential at phase M) — the same two-package surface slice 18 proved for the cells.
+- **Why it fits the tier:** no new machine family — the recipes, blocks and items already
+  exist; only crafting assertions in the existing harness change. GUIs, renderers and the
+  5-second HUD window (gaps 4/5/6/10/11) are `client` and stay out of tier.
 - **In-game assertion that would prove it:** in the two-package game, craft
-  `dimensionalcell_simple` from its carried pattern and assert the output id `rftoolspower:dimensionalcell_simple`
-  in the crafting result and the ingredients consumed (the DE phase's stone-centre pattern crafts
-  nothing here — the differential); `SELFTEST=dimcell-recipes` inverts the result id and exits 1.
-  The advanced recipe still crafts nothing without `infused_diamond`.
+  `rftoolspower:coalgenerator` from its carried pattern and assert the result id in the
+  crafting result slot and every ingredient consumed exactly (phase M's stone-centre pattern
+  crafts nothing here — the differential); `SELFTEST=generator-recipe` inverts the result id
+  and exits 1.

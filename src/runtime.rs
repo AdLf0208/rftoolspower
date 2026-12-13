@@ -2251,6 +2251,79 @@ pub fn dim_restore_payload(payload: DimCellPayload, capacity: i32) -> DimCellPay
     }
 }
 
+/// The parent item at the centre of the simple and normal dimensional-cell recipes
+/// (jar `data/rftoolspower/recipe/dimensionalcell_simple.json`: the `qFq` row, `F` =
+/// `rftoolsbase:machine_frame`). It is carried by the `rftoolsbase` package, so the two
+/// recipes craft only in a game that also loads that package.
+pub const DIM_CELL_PARENT_FRAME: &str = "rftoolsbase:machine_frame";
+
+/// Why the advanced cell recipe stays blocked: its `*` ingredient is
+/// `rftoolsbase:infused_diamond`, which the parent package does not carry (0 hits in its
+/// 0.2.2 package, re-verified for slice 18).
+pub const DIM_CELL_ADVANCED_BLOCKER: &str = "rftoolsbase:infused_diamond-absent";
+
+/// One carried dimensional-cell recipe: its result and the exact ingredient counts its
+/// shaped pattern consumes (jar `data/rftoolspower/recipe/dimensionalcell*.json`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DimCellRecipe {
+    /// The cell tier the recipe makes.
+    pub tier: DimTier,
+    /// The result item id (`result.id`).
+    pub result_id: &'static str,
+    /// How many cells one craft makes (`result.count`, 1 in the jar).
+    pub result_count: u32,
+    /// `(item, count)` consumed per craft, aggregated per item.
+    pub ingredients: &'static [(&'static str, u32)],
+}
+
+/// The recipe for a cell tier, or `None` where a parent item is absent: the advanced (and
+/// creative) recipe needs `rftoolsbase:infused_diamond` ([`DIM_CELL_ADVANCED_BLOCKER`]).
+#[must_use]
+pub fn dimcell_recipe(tier: DimTier) -> Option<DimCellRecipe> {
+    match tier {
+        DimTier::Simple => Some(DimCellRecipe {
+            tier,
+            result_id: "rftoolspower:dimensionalcell_simple",
+            result_count: 1,
+            // RdR / qFq / RdR in the jar's recipe.
+            ingredients: &[
+                ("minecraft:redstone_block", 4),
+                ("minecraft:diamond", 2),
+                ("minecraft:quartz", 2),
+                (DIM_CELL_PARENT_FRAME, 1),
+            ],
+        }),
+        DimTier::Normal => Some(DimCellRecipe {
+            tier,
+            result_id: "rftoolspower:dimensionalcell",
+            result_count: 1,
+            // RdR / PFP / ReR in the jar's recipe.
+            ingredients: &[
+                ("minecraft:redstone_block", 4),
+                ("minecraft:diamond", 1),
+                ("minecraft:prismarine_shard", 2),
+                (DIM_CELL_PARENT_FRAME, 1),
+                ("minecraft:emerald", 1),
+            ],
+        }),
+        // R*R / *K* / R*R needs rftoolsbase:infused_diamond, which the parent package
+        // does not carry ([`DIM_CELL_ADVANCED_BLOCKER`]); creative has no recipe upstream.
+        DimTier::Advanced | DimTier::Creative => None,
+    }
+}
+
+/// Whether `centre_item` in the pattern's centre cell completes this tier's recipe: the
+/// simple and normal patterns centre on [`DIM_CELL_PARENT_FRAME`], so any other item
+/// (the stone differential) crafts nothing; the advanced recipe never completes here
+/// because its `infused_diamond` ingredient is absent.
+#[must_use]
+pub fn dimcell_recipe_crafts(tier: DimTier, centre_item: &str) -> bool {
+    match tier {
+        DimTier::Simple | DimTier::Normal => centre_item == DIM_CELL_PARENT_FRAME,
+        DimTier::Advanced | DimTier::Creative => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4632,5 +4705,71 @@ mod tests {
             DimCardRoute::Refuse,
             "no copy without a linked cell, even with a linked card in hand"
         );
+    }
+
+    // Slice 18 — the dimensional-cell recipes in a two-package game (jar
+    // `data/rftoolspower/recipe/dimensionalcell_simple.json` at 259ebd61…).
+
+    #[test]
+    fn the_simple_cell_recipe_centres_on_the_parent_frame() {
+        let recipe = dimcell_recipe(DimTier::Simple).expect("the simple recipe is carried");
+        assert_eq!(recipe.result_id, "rftoolspower:dimensionalcell_simple");
+        assert_eq!(recipe.result_count, 1, "one simple cell per craft");
+        assert_eq!(
+            recipe.ingredients,
+            [
+                ("minecraft:redstone_block", 4),
+                ("minecraft:diamond", 2),
+                ("minecraft:quartz", 2),
+                ("rftoolsbase:machine_frame", 1),
+            ],
+            "RdR/qFq/RdR: 4 redstone blocks, 2 diamonds, 2 quartz, 1 machine frame"
+        );
+    }
+
+    #[test]
+    fn the_normal_cell_recipe_centres_on_the_parent_frame() {
+        let recipe = dimcell_recipe(DimTier::Normal).expect("the normal recipe is carried");
+        assert_eq!(recipe.result_id, "rftoolspower:dimensionalcell");
+        assert_eq!(recipe.result_count, 1);
+        assert_eq!(
+            recipe.ingredients,
+            [
+                ("minecraft:redstone_block", 4),
+                ("minecraft:diamond", 1),
+                ("minecraft:prismarine_shard", 2),
+                ("rftoolsbase:machine_frame", 1),
+                ("minecraft:emerald", 1),
+            ],
+            "RdR/PFP/ReR: 4 redstone blocks, 1 diamond, 2 prismarine shards, 1 frame, 1 emerald"
+        );
+    }
+
+    #[test]
+    fn the_advanced_cell_recipe_stays_blocked_on_the_absent_infused_diamond() {
+        assert_eq!(dimcell_recipe(DimTier::Advanced), None);
+        assert_eq!(dimcell_recipe(DimTier::Creative), None);
+        assert_eq!(
+            DIM_CELL_ADVANCED_BLOCKER, "rftoolsbase:infused_diamond-absent",
+            "the carved verdict the coverage row carries"
+        );
+        assert!(!dimcell_recipe_crafts(
+            DimTier::Advanced,
+            "rftoolspower:dimensionalcell"
+        ));
+    }
+
+    #[test]
+    fn a_stone_centre_crafts_no_dimensional_cell() {
+        for tier in [DimTier::Simple, DimTier::Normal] {
+            assert!(
+                dimcell_recipe_crafts(tier, DIM_CELL_PARENT_FRAME),
+                "{tier:?} crafts with the parent frame in the centre"
+            );
+            assert!(
+                !dimcell_recipe_crafts(tier, "minecraft:stone"),
+                "{tier:?} with a stone centre is the differential: nothing crafts"
+            );
+        }
     }
 }

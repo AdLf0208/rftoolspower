@@ -166,8 +166,8 @@
 #  DC a generator's 2,000 FE-a-tick push into cell A's INPUT face raises cell B by exactly the
 #     artefact's 1,250 FE a side a tick over two replies' own t= values
 #  DD an OUTPUT face pushes the shared pool into a harness receiver at the same 1,250 a tick
-#  DE the card's plain vanilla recipe crafts and consumes; the three cell recipes need the
-#     parent's machine frame / infused diamond and craft nothing here
+#  DE the card's plain vanilla recipe crafts and consumes; the three cell recipes with a stone
+#     where the parent's machine frame belongs craft nothing (DM crafts them with the frame)
 #  DF a broken linked cell's item carries its store and channel and restores the pool; DG a
 #     doctored store clamps to the tier; DH a fresh unlinked cell's drop carries no payload
 #  DI a powercell item in the dimensional cell's charge slot (slot 2) gains exactly 30,000 FE a
@@ -178,6 +178,11 @@
 #     its own component (onUpdateSlot(1) writes getNetworkId()); the copied card comes back out
 #     through a hopper under the cell and links a fresh cell into the same 50,000 FE pool
 #  DL a stone is refused in the copy slot: kept server-side, cell stays unlinked, nothing placed
+#  DM two-package craft: with rftoolsbase's content loaded as a second --dev-mod, the simple
+#     cell recipe (RdR/qFq/RdR, frame centre) crafts 1x dimensionalcell_simple and consumes
+#     exactly 4 redstone blocks, 2 diamonds, 2 quartz and 1 frame; the normal recipe likewise
+#  DN the stone-centre differential crafts nothing, and the advanced pattern with a plain
+#     diamond where rftoolsbase:infused_diamond belongs (absent in the parent package) too
 #
 # SELFTEST=dimensionalcell inverts DB/DC (it asserts the normal tier's 1,000,000 capacity and
 # 5,000 FE a tick on the simple pair) and exits 1;
@@ -196,6 +201,8 @@
 # SELFTEST=dimcell-charge inverts DI (it asserts 1,000 FE a tick on the dimensional cell's charge
 # slot, whose artefact rate is 30,000); SELFTEST=dimcell-copy inverts DK (it asserts the copied
 # card stayed blank at net=-1, whose artefact write is the cell's channel 23);
+# SELFTEST=dimcell-recipes inverts DM (it asserts the normal cell's id where the simple cell
+# crafted) and exits 1; DIMRECIPES_ONLY=1 runs DM/DN alone;
 # SELFTEST=enderfactor inverts CC/CD (the un-infused 200 gain / 500 hold on an infused generator)
 # and exits 1. CC checks the carrier gate first: a typed component in the endergenic's own slot.
 # CONTROL=1 runs phase A on the Nightly WITHOUT this package (CONTROL_GAME, exported by
@@ -272,6 +279,13 @@ if [ "$SELFTEST" = dimcell-copy ]; then
     SELFTEST_DIMCOPY=1
     SELFTEST=0
 fi
+# `SELFTEST=dimcell-recipes` inverts DM: it asserts the normal tier's id where
+# `dimensionalcell_simple` crafted, and exits 1.
+SELFTEST_DIMRECIPES=0
+if [ "$SELFTEST" = dimcell-recipes ]; then
+    SELFTEST_DIMRECIPES=1
+    SELFTEST=0
+fi
 CONTROL=${CONTROL:-0}
 KEEP=${KEEP:-0}
 WORLD=RFToolsPowerE2E
@@ -325,6 +339,33 @@ export HORIZON_NO_AUDIO=1
 mkdir -p "$(dirname "$SOCK")" "$XDG_CONFIG_HOME" "$HORIZON_HOME" "$HORIZON_LAUNCHER_HOME"
 rm -f "$SOCK"
 
+# Slice 18: the parent package's CONTENT half, loaded as a second --dev-mod in every launch.
+# The shipped rftoolsbase.hmod carries [native] at the retired pin 0a875da (its SDK assets
+# answer 404), so the game refuses the item from it directly; unpack a copy in scratch with
+# only assets/+data/ and the [native] table stripped from the copy's manifest (the
+# rftoolsbase tree is read-only and never edited). machine_frame is a plain data item, so
+# its content registration is the surface the cell recipes bind to.
+PARENT_PKG=$CLONE/ports/rftoolsbase/rftoolsbase.hmod
+PARENT_HMOD=$SCRATCH/rftoolsbase-content.hmod
+if [ -f "$PARENT_PKG" ]; then
+    python3 - "$PARENT_PKG" "$PARENT_HMOD" <<'PY'
+import re, sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+zin = zipfile.ZipFile(src)
+man = zin.read("horizon-mod.toml").decode()
+man = re.sub(r"(?ms)^\[native\].*?(?=^\[|\Z)", "", man)
+assert not re.search(r"(?m)^\[native\]", man), "parent manifest strip failed"
+with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+    zout.writestr("horizon-mod.toml", man)
+    for n in zin.namelist():
+        if n.startswith(("assets/", "data/")):
+            zout.writestr(n, zin.read(n))
+PY
+    echo "PARENT content copy: $PARENT_HMOD ($(stat -c%s "$PARENT_HMOD") bytes, from $PARENT_PKG sha256=$(sha256sum "$PARENT_PKG" | cut -d' ' -f1))"
+else
+    echo "PARENT package missing: $PARENT_PKG (the dimcell-recipes phases will fail their gate)"
+fi
+
 ctl() { "$CTL" --socket "$SOCK" "$@"; }
 say() { ctl chat "/$1" >/dev/null; }
 fail() { ctl logs --lines 60 >&2 || true; echo "FAIL: $*" >&2; exit 1; }
@@ -350,6 +391,7 @@ launch() { # launch [WORLD]
     cd "$SCRATCH"
     local args=(--game "$GAME" --world "$world" --seed 20261105 --creative --offscreen
                 --wait --game-dir "$SCRATCH/game" --resources "$RES")
+    [ -f "$PARENT_HMOD" ] && args+=(--dev-mod "$PARENT_HMOD")
     "$CTL" --socket "$SOCK" launch "${args[@]}" >/dev/null
     ctl wait-ready 180
     ctl wait 40
@@ -4227,13 +4269,15 @@ RESULT=$(ctl screen | jq -r '[.slots[]? | select(.slot == 200) | .item] | first 
 [ "$RESULT" = empty ] \
     || fail "a dimensional cell crafted as '$RESULT' without the parent's machine_frame"
 ctl close >/dev/null 2>&1 || true
-echo "  the three cell recipes are carried as blocked(parent-absent): no machine frame, no craft"
+echo "  with a stone (or diamond) where the parent's machine frame / infused diamond belongs, the cell recipes craft nothing; DM crafts simple+normal with the real frame"
     # Slice 15: this helper is self-contained so SELFTEST=dimcell-drop can run it alone.
     dimcell_drop_phases
     # Slice 16: likewise self-contained so SELFTEST=dimcell-charge can run it alone.
     dimcell_charge_phases
     # Slice 17: likewise self-contained so SELFTEST=dimcell-copy can run it alone.
     dimcell_copy_phases
+    # Slice 18: likewise self-contained so SELFTEST=dimcell-recipes can run it alone.
+    dimcell_recipes_phases
 }
 
 # --- the dimensional cell's own item payload (slice 15) --------------------------------------
@@ -4705,7 +4749,165 @@ ctl command "gamemode creative" >/dev/null
 ctl wait 4 >/dev/null
 }
 
-if [ "${DIMCHARGE_ONLY:-0}" = 1 ]; then
+# --- the dimensional-cell recipes, two-package (slice 18) ------------------------------------
+# Jar `data/rftoolspower/recipe/dimensionalcell_simple.json` (259ebd61…): pattern
+# RdR/qFq/RdR with R=minecraft:redstone_block, d=minecraft:diamond, q=minecraft:quartz,
+# F=rftoolsbase:machine_frame, result 1x rftoolspower:dimensionalcell_simple. The frame is
+# carried by the parent package (loaded above as a second --dev-mod content package), so in
+# this two-package game the recipe crafts; DE's stone-centre pattern is the differential.
+# The normal recipe (RdR/PFP/ReR) shares the centre. The advanced recipe's `*` ingredient,
+# rftoolsbase:infused_diamond, is absent from the parent package (0 hits, gate log), so its
+# pattern crafts nothing here: blocked(rftoolsbase:infused_diamond-absent).
+dimcell_recipes_phases() {
+echo "== DM: two-package craft of dimensionalcell_simple (and dimensionalcell) =="
+ctl command "gamemode creative" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $SX.5 101 280.5" >/dev/null
+ctl wait 30 >/dev/null
+for attempt in 1 2 3; do
+    ctl command "execute in minecraft:the_end run fill $((SX - 4)) 100 272 $((SX + 8)) 100 292 minecraft:stone" >/dev/null
+    ctl wait 6 >/dev/null
+    [ "$(block_name "$SX" 100 278)" = minecraft:stone ] && break
+    ctl wait 40 >/dev/null
+done
+[ "$(block_name "$SX" 100 278)" = minecraft:stone ] || fail "no floor under the dimcell-recipes arena"
+ctl command "execute in minecraft:the_end run fill $((SX - 4)) 101 272 $((SX + 8)) 108 292 minecraft:air" >/dev/null
+ctl wait 8 >/dev/null
+# The gate inside the game: the parent frame must be a known item before any pattern fills.
+ctl command "give @s rftoolsbase:machine_frame 1" >/dev/null
+ctl wait 8 >/dev/null
+[ "$(held_count rftoolsbase:machine_frame)" = 1 ] \
+    || fail "rftoolsbase:machine_frame is not registered in this game (parent content missing): inventory=$(ctl inventory | jq -c '{hotbar,main}')"
+ctl command "clear @s" >/dev/null
+ctl wait 4 >/dev/null
+open_crafting_table "$SX" 101 278
+# Exact counts, so the consumption assertions below are exact zeroes, not deltas.
+ctl command "give @s minecraft:redstone_block 4" >/dev/null
+ctl command "give @s minecraft:diamond 2" >/dev/null
+ctl command "give @s minecraft:quartz 2" >/dev/null
+ctl command "give @s rftoolsbase:machine_frame 1" >/dev/null
+ctl wait 10 >/dev/null
+# RdR / qFq / RdR
+place_one minecraft:redstone_block 100
+place_one minecraft:diamond 101
+place_one minecraft:redstone_block 102
+place_one minecraft:quartz 103
+place_one rftoolsbase:machine_frame 104
+place_one minecraft:quartz 105
+place_one minecraft:redstone_block 106
+place_one minecraft:diamond 107
+place_one minecraft:redstone_block 108
+RESULT=$(ctl screen | jq -r '[.slots[]? | select(.slot == 200) | .item] | first // "empty"')
+echo "  simple pattern result slot: '$RESULT'" >&2
+if [ "$SELFTEST_DIMRECIPES" = 1 ]; then
+    echo "(selftest: asserting the normal cell's id where the simple cell crafted)"
+    [ "$RESULT" = "rftoolspower:dimensionalcell" ] \
+        || fail "selftest: the simple recipe crafted '$RESULT' (artefact: rftoolspower:dimensionalcell_simple x1), so asserting rftoolspower:dimensionalcell fails — the assertion is alive"
+fi
+[ "$RESULT" = "$DIM_SIMPLE_ITEM" ] \
+    || fail "the two-package simple pattern crafted '$RESULT', expected $DIM_SIMPLE_ITEM x1"
+ctl click-slot 200 >/dev/null
+ctl wait 3 >/dev/null
+ctl click-slot 8 >/dev/null
+ctl wait 6 >/dev/null
+[ "$(held_count "$DIM_SIMPLE_ITEM")" = 1 ] \
+    || fail "the crafted dimensionalcell_simple never reached the inventory x1: screen=$(ctl screen | jq -c '[.slots[]? | select(.item != null) | {slot, item, count}]')"
+for item in minecraft:redstone_block minecraft:diamond minecraft:quartz rftoolsbase:machine_frame; do
+    [ "$(held_count "$item")" = 0 ] \
+        || fail "the simple craft left $(held_count "$item") x $item unconsumed, expected exact consumption"
+done
+echo "  dimensionalcell_simple crafted x1 from 4 redstone blocks, 2 diamonds, 2 quartz and 1 machine frame, all consumed exactly"
+# The normal recipe shares the centre: RdR / PFP / ReR -> rftoolspower:dimensionalcell x1.
+ctl command "clear @s" >/dev/null
+ctl wait 4 >/dev/null
+ctl command "give @s minecraft:redstone_block 4" >/dev/null
+ctl command "give @s minecraft:diamond 1" >/dev/null
+ctl command "give @s minecraft:prismarine_shard 2" >/dev/null
+ctl command "give @s rftoolsbase:machine_frame 1" >/dev/null
+ctl command "give @s minecraft:emerald 1" >/dev/null
+ctl wait 10 >/dev/null
+place_one minecraft:redstone_block 100
+place_one minecraft:diamond 101
+place_one minecraft:redstone_block 102
+place_one minecraft:prismarine_shard 103
+place_one rftoolsbase:machine_frame 104
+place_one minecraft:prismarine_shard 105
+place_one minecraft:redstone_block 106
+place_one minecraft:emerald 107
+place_one minecraft:redstone_block 108
+RESULT=$(ctl screen | jq -r '[.slots[]? | select(.slot == 200) | .item] | first // "empty"')
+echo "  normal pattern result slot: '$RESULT'" >&2
+[ "$RESULT" = "rftoolspower:dimensionalcell" ] \
+    || fail "the two-package normal pattern crafted '$RESULT', expected rftoolspower:dimensionalcell x1"
+ctl click-slot 200 >/dev/null
+ctl wait 3 >/dev/null
+ctl click-slot 8 >/dev/null
+ctl wait 6 >/dev/null
+[ "$(held_count rftoolspower:dimensionalcell)" = 1 ] \
+    || fail "the crafted dimensionalcell never reached the inventory x1"
+for item in minecraft:redstone_block minecraft:diamond minecraft:prismarine_shard rftoolsbase:machine_frame minecraft:emerald; do
+    [ "$(held_count "$item")" = 0 ] \
+        || fail "the normal craft left $(held_count "$item") x $item unconsumed, expected exact consumption"
+done
+echo "  dimensionalcell crafted x1 from 4 redstone blocks, 1 diamond, 2 prismarine shards, 1 machine frame and 1 emerald, all consumed exactly"
+ctl close >/dev/null 2>&1 || true
+
+echo "== DN: the stone-centre differential and the advanced recipe stay blocked =="
+ctl command "clear @s" >/dev/null
+ctl wait 4 >/dev/null
+open_crafting_table "$SX" 101 282
+ctl command "give @s minecraft:redstone_block 4" >/dev/null
+ctl command "give @s minecraft:diamond 2" >/dev/null
+ctl command "give @s minecraft:quartz 2" >/dev/null
+ctl command "give @s $STONE 1" >/dev/null
+ctl wait 10 >/dev/null
+# RdR / qSq / RdR with stone in the frame's cell: the pattern DE proved single-package.
+place_one minecraft:redstone_block 100
+place_one minecraft:diamond 101
+place_one minecraft:redstone_block 102
+place_one minecraft:quartz 103
+place_one "$STONE" 104
+place_one minecraft:quartz 105
+place_one minecraft:redstone_block 106
+place_one minecraft:diamond 107
+place_one minecraft:redstone_block 108
+RESULT=$(ctl screen | jq -r '[.slots[]? | select(.slot == 200) | .item] | first // "empty"')
+[ "$RESULT" = empty ] \
+    || fail "the stone-centre simple pattern crafted '$RESULT', expected empty (the frame is the recipe)"
+echo "  stone in the frame's cell: result slot empty — the differential for DM"
+ctl close >/dev/null 2>&1 || true
+# Advanced: R*R/*K*/R*R with a plain diamond where rftoolsbase:infused_diamond belongs.
+ctl command "clear @s" >/dev/null
+ctl wait 4 >/dev/null
+open_crafting_table "$SX" 101 286
+ctl command "give @s minecraft:redstone_block 4" >/dev/null
+ctl command "give @s minecraft:diamond 4" >/dev/null
+ctl command "give @s rftoolspower:dimensionalcell 1" >/dev/null
+ctl wait 10 >/dev/null
+place_one minecraft:redstone_block 100
+place_one minecraft:diamond 101
+place_one minecraft:redstone_block 102
+place_one minecraft:diamond 103
+place_one rftoolspower:dimensionalcell 104
+place_one minecraft:diamond 105
+place_one minecraft:redstone_block 106
+place_one minecraft:diamond 107
+place_one minecraft:redstone_block 108
+RESULT=$(ctl screen | jq -r '[.slots[]? | select(.slot == 200) | .item] | first // "empty"')
+[ "$RESULT" = empty ] \
+    || fail "the advanced pattern crafted '$RESULT' with a plain diamond in the infused_diamond cells"
+echo "  advanced pattern with diamond for infused_diamond: empty — blocked(rftoolsbase:infused_diamond-absent) re-verified in game"
+ctl close >/dev/null 2>&1 || true
+ctl command "gamemode creative" >/dev/null
+ctl wait 4 >/dev/null
+}
+
+if [ "${DIMRECIPES_ONLY:-0}" = 1 ]; then
+    dimcell_recipes_phases
+elif [ "$SELFTEST_DIMRECIPES" = 1 ]; then
+    dimcell_recipes_phases
+    fail "selftest: the dimcell-recipes inversion did not fail"
+elif [ "${DIMCHARGE_ONLY:-0}" = 1 ]; then
     dimcell_charge_phases
 elif [ "${DIMDROP_ONLY:-0}" = 1 ]; then
     dimcell_drop_phases
@@ -4734,4 +4936,4 @@ else
     dimensionalcell_phases
 fi
 
-echo "PASS: the endergenic generator's infusion carrier was accepted in its own slot (infused=256 factor=1.000), a mode-1 pearl paid the artefact's 300 FE (rfPerHit[1] x 2 x (1+2)/2, not the prose's 600), a held pearl spent 333 FE a tick ((long)(500 x (3-1)/3)) from two replies' own game-time stamps, and a stone in the slot was refused and kept server-side. Earlier: the coal generator's infusion carrier raised its burn to 750 ticks (600 + (int)(600*0.5/2)) and its rate to 90 FE a tick (60 + (long)(60*0.5)), the two info replies' own t=/energy=/burn= closing ΔE == 90 × Δburn, while the un-infused generator gave 60 × Δburn and a 600-tick burn and a stone in the infusion slot was refused and stayed server-side. Earlier: the coal generator's charge slot inserted exactly 1,000 FE a tick into a powercell item's own energy component, the two info replies' t= closing the rate, and the store fell by exactly what the item gained; a stone in that slot was refused and kept on the server. Earlier: a blazing infuser spends one catalyst and 10 FE a run on the 11th tick after its counter resets (the field is 10, the period 11 — two replies' counters close it exactly), raising the rod's quality by the catalyst's percentage of a whole 64-step stack (a nether star +1,125 on a 60,000-quality rod, redstone +375 quality and no duration), moving it to the output slot on its last step, costing exactly one catalyst and 10 of its 50,000 FE a run (a hopper-fed window proved one run every 11 ticks over several runs), infusing nothing without a catalyst, and refusing a stone; its recipe needs the parent's dimensional shard and machine frame. Earlier: a blazing agitator is a 3x3 box of blazing rods whose quality and duration climb by the square of a factor built from the neighbouring rods and whose clocks run down — three rods in a row rose 0.5176/0.5523/0.5176 a tick (the artefact's 0.2275/0.235/0.2275 adjacency factors, not a factor of 1), matched the single-precision fold of the whole box to four decimals over the window the two replies named, spent exactly 10 FE a tick of the 50,000 buffer, took exactly 100 FE a tick from a neighbour, moved finished rods to one of nine output slots unless their slot was locked, converted a plain blaze rod, refused an already-infused one and a stone, carried an agitated rod's component out through a hopper, and kept its store, locks and rods across a relaunch; its recipe needs the parent's machine frame and the absent #c:rods/blaze tag. Earlier: a blazing generator is four rod slots whose rates each climb the artefact's 1/150th-of-the-gap curve onto a 60 FE a tick ceiling over a 1,000,000 FE store — the rate over the window two replies named matched the single-precision fold to six decimals, a rod at its ceiling raised the store by exactly 60 FE per game tick, the 400-tick rod emptied its slot at its 400th tick and the rate decayed a 30th of the gap a tick until working fell and the store stopped, a doctored 999,995 FE generator clamped at 1,000,000 while still burning, the store pushed its whole 100,000 FE into a neighbour with no reserve, the rod's rftoolspower:blazing_rod_data component survived the give and the game read it back, the store and the rods survived a relaunch, a stone was refused as a rod, and the carried recipe needs the parent's machine frame. Earlier: a power level is a 0..9 redstone reading of the block it faces — at 250,000 of 500,000 FE its display face's wire read power=5 (stored * 10 / capacity, not the brief's 4), at 0 FE it read 0, at a full store it clamped to 9, the mirror state and the readout agreed, and a wire on another face stayed 0; the powerlevel refusal and the recipe's missing parent are parsed. Earlier: an ender monitor is a one-tick redstone pulse for the one generator event its mode names — the pearl's arrival lit its display face's output and a lamp beside it for exactly one sampled tick and cleared, the same shot left it silent once its mode was set to 'lost', a pearl lost at an idle destination pulsed both the 'arrived' and the 'lost' monitors, a monitor whose display points at the generator never pulsed, the modes and counters survive a relaunch, the endermonitor refusals parse, and its recipe needs the parent's machine base. Earlier: the endergenic pair fires a pearl across a 2-tick link and the destination pays rfPerHit[mode] x 2 when it lands inside the 15-tick charging window and nothing when it lands at idle; a charge with no injector makes no FE; the generator pushes all but its 2,000 FE reserve; a broken endergenic carries its store; both endergenic recipes need the parent machine frame; the enderlink refusals parse; the store and the link survive a relaunch. Earlier: a fresh cell1 is empty with six NONE faces; against a 100,000 FE generator it refuses the push until its west face is set INPUT, then takes exactly 250 FE a tick (tier1MaxRFPerTick) until the generator is empty, with the two stores adding up to the 100,000 seeded; a second cell1 beside it shares one network (3,000/1,000,000 in both), and a cell with a gap does not; a cell2 beside a cell1 joins the same network (5,000/4,500,000) while one with a gap stays alone (4,000,000) — the network is adjacency, not tier; an OUTPUT face pushes 250 FE a tick into a neighbour with nothing created or lost; the store and the face modes survive save and relaunch; a broken cell carries its own store and placing it gives it back; the power core's recipe crafts once and consumes its diamond, redstone block and three redstones, while cell1's recipe crafts nothing without the parent's machine frame; and the side command's bad face, bad mode and no-cell refusals parse as replies. Earlier still: a dimensional cell's charge slot (slot 2) charged a powercell item at exactly 30,000 FE a tick (powercellChargePerTick) out of a card-linked 100,000 FE pool over a frozen stepped window between two dimcell replies, the item holding the whole seed at rest while both linked cells read the drained pool, and a stone in that slot was refused and kept server-side; a dimensional cell's card-copy slot (slot 1) wrote its channel 23 onto a blank card clicked into it (onUpdateSlot(1) writes getNetworkId()), the copied card came back out through a hopper under the cell and linked a fresh cell into the same 50,000 FE pool, and a stone in that slot was refused and kept server-side"
+echo "PASS: the endergenic generator's infusion carrier was accepted in its own slot (infused=256 factor=1.000), a mode-1 pearl paid the artefact's 300 FE (rfPerHit[1] x 2 x (1+2)/2, not the prose's 600), a held pearl spent 333 FE a tick ((long)(500 x (3-1)/3)) from two replies' own game-time stamps, and a stone in the slot was refused and kept server-side. Earlier: the coal generator's infusion carrier raised its burn to 750 ticks (600 + (int)(600*0.5/2)) and its rate to 90 FE a tick (60 + (long)(60*0.5)), the two info replies' own t=/energy=/burn= closing ΔE == 90 × Δburn, while the un-infused generator gave 60 × Δburn and a 600-tick burn and a stone in the infusion slot was refused and stayed server-side. Earlier: the coal generator's charge slot inserted exactly 1,000 FE a tick into a powercell item's own energy component, the two info replies' t= closing the rate, and the store fell by exactly what the item gained; a stone in that slot was refused and kept on the server. Earlier: a blazing infuser spends one catalyst and 10 FE a run on the 11th tick after its counter resets (the field is 10, the period 11 — two replies' counters close it exactly), raising the rod's quality by the catalyst's percentage of a whole 64-step stack (a nether star +1,125 on a 60,000-quality rod, redstone +375 quality and no duration), moving it to the output slot on its last step, costing exactly one catalyst and 10 of its 50,000 FE a run (a hopper-fed window proved one run every 11 ticks over several runs), infusing nothing without a catalyst, and refusing a stone; its recipe needs the parent's dimensional shard and machine frame. Earlier: a blazing agitator is a 3x3 box of blazing rods whose quality and duration climb by the square of a factor built from the neighbouring rods and whose clocks run down — three rods in a row rose 0.5176/0.5523/0.5176 a tick (the artefact's 0.2275/0.235/0.2275 adjacency factors, not a factor of 1), matched the single-precision fold of the whole box to four decimals over the window the two replies named, spent exactly 10 FE a tick of the 50,000 buffer, took exactly 100 FE a tick from a neighbour, moved finished rods to one of nine output slots unless their slot was locked, converted a plain blaze rod, refused an already-infused one and a stone, carried an agitated rod's component out through a hopper, and kept its store, locks and rods across a relaunch; its recipe needs the parent's machine frame and the absent #c:rods/blaze tag. Earlier: a blazing generator is four rod slots whose rates each climb the artefact's 1/150th-of-the-gap curve onto a 60 FE a tick ceiling over a 1,000,000 FE store — the rate over the window two replies named matched the single-precision fold to six decimals, a rod at its ceiling raised the store by exactly 60 FE per game tick, the 400-tick rod emptied its slot at its 400th tick and the rate decayed a 30th of the gap a tick until working fell and the store stopped, a doctored 999,995 FE generator clamped at 1,000,000 while still burning, the store pushed its whole 100,000 FE into a neighbour with no reserve, the rod's rftoolspower:blazing_rod_data component survived the give and the game read it back, the store and the rods survived a relaunch, a stone was refused as a rod, and the carried recipe needs the parent's machine frame. Earlier: a power level is a 0..9 redstone reading of the block it faces — at 250,000 of 500,000 FE its display face's wire read power=5 (stored * 10 / capacity, not the brief's 4), at 0 FE it read 0, at a full store it clamped to 9, the mirror state and the readout agreed, and a wire on another face stayed 0; the powerlevel refusal and the recipe's missing parent are parsed. Earlier: an ender monitor is a one-tick redstone pulse for the one generator event its mode names — the pearl's arrival lit its display face's output and a lamp beside it for exactly one sampled tick and cleared, the same shot left it silent once its mode was set to 'lost', a pearl lost at an idle destination pulsed both the 'arrived' and the 'lost' monitors, a monitor whose display points at the generator never pulsed, the modes and counters survive a relaunch, the endermonitor refusals parse, and its recipe needs the parent's machine base. Earlier: the endergenic pair fires a pearl across a 2-tick link and the destination pays rfPerHit[mode] x 2 when it lands inside the 15-tick charging window and nothing when it lands at idle; a charge with no injector makes no FE; the generator pushes all but its 2,000 FE reserve; a broken endergenic carries its store; both endergenic recipes need the parent machine frame; the enderlink refusals parse; the store and the link survive a relaunch. Earlier: a fresh cell1 is empty with six NONE faces; against a 100,000 FE generator it refuses the push until its west face is set INPUT, then takes exactly 250 FE a tick (tier1MaxRFPerTick) until the generator is empty, with the two stores adding up to the 100,000 seeded; a second cell1 beside it shares one network (3,000/1,000,000 in both), and a cell with a gap does not; a cell2 beside a cell1 joins the same network (5,000/4,500,000) while one with a gap stays alone (4,000,000) — the network is adjacency, not tier; an OUTPUT face pushes 250 FE a tick into a neighbour with nothing created or lost; the store and the face modes survive save and relaunch; a broken cell carries its own store and placing it gives it back; the power core's recipe crafts once and consumes its diamond, redstone block and three redstones, while cell1's recipe crafts nothing without the parent's machine frame; and the side command's bad face, bad mode and no-cell refusals parse as replies. Earlier still: a dimensional cell's charge slot (slot 2) charged a powercell item at exactly 30,000 FE a tick (powercellChargePerTick) out of a card-linked 100,000 FE pool over a frozen stepped window between two dimcell replies, the item holding the whole seed at rest while both linked cells read the drained pool, and a stone in that slot was refused and kept server-side; a dimensional cell's card-copy slot (slot 1) wrote its channel 23 onto a blank card clicked into it (onUpdateSlot(1) writes getNetworkId()), the copied card came back out through a hopper under the cell and linked a fresh cell into the same 50,000 FE pool, and a stone in that slot was refused and kept server-side. Earlier: in a two-package game (rftoolsbase's content loaded as a second --dev-mod) the dimensionalcell_simple recipe crafted 1x from exactly 4 redstone blocks, 2 diamonds, 2 quartz and the parent's machine frame, and the normal recipe likewise, every ingredient consumed; a stone in the frame's cell crafted nothing, and the advanced pattern with a plain diamond for the absent rftoolsbase:infused_diamond crafted nothing either"
