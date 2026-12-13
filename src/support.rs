@@ -7879,6 +7879,29 @@ mod tests {
         }
     }
 
+    // Slice 21 — likewise for the ender monitor recipe.
+    #[test]
+    fn the_carried_ender_monitor_recipe_matches_the_runtime_spec() {
+        let json = include_str!("../data/rftoolspower/recipe/ender_monitor.json");
+        let recipe = crate::runtime::ender_monitor_recipe();
+        assert!(
+            json.contains(recipe.result_id),
+            "the result id in the carried recipe: {json}"
+        );
+        for (item, _) in recipe.ingredients {
+            assert!(
+                json.contains(item),
+                "{item} must be an ingredient of the carried recipe: {json}"
+            );
+        }
+        for row in [" o ", "rAr", "TrT"] {
+            assert!(
+                json.contains(row),
+                "pattern row {row} in the carried recipe"
+            );
+        }
+    }
+
     #[test]
     fn the_carried_normal_cell_recipe_matches_the_runtime_spec() {
         let json = include_str!("../data/rftoolspower/recipe/dimensionalcell.json");

@@ -2338,10 +2338,6 @@ pub const GENERATOR_COAL_TAG: &str = "#minecraft:coals";
 /// package does not carry it (0 hits, re-verified for slice 19).
 pub const INFUSED_ENDERPEARL_BLOCKER: &str = "rftoolsbase:infused_enderpearl-absent";
 
-/// Why recipes naming `#c:ender_pearls` stay blocked: no tag file defines it in
-/// either tree (0 hits, re-verified for slice 19).
-pub const ENDER_PEARLS_BLOCKER: &str = "#c:ender_pearls-absent";
-
 /// Why recipes naming `#c:rods/blaze` stay blocked: no tag file defines it in
 /// either tree (0 hits, re-verified for slice 19).
 pub const BLAZE_RODS_BLOCKER: &str = "#c:rods/blaze-absent";
@@ -2421,6 +2417,51 @@ pub fn monitor_recipe() -> MonitorRecipe {
 #[must_use]
 pub fn monitor_recipe_crafts(centre_item: &str) -> bool {
     centre_item == MONITOR_PARENT_BASE
+}
+
+/// The parent item at the centre of the ender monitor recipe (jar
+/// `data/rftoolspower/recipe/ender_monitor.json`: the `rAr` row, `A` =
+/// `rftoolsbase:machine_base`).
+pub const ENDER_MONITOR_PARENT_BASE: &str = "rftoolsbase:machine_base";
+
+/// The ender-pearl ingredient of the ender monitor recipe, as the tag the jar
+/// declares (`#c:ender_pearls`, one cell of the `" o "/"rAr"/"TrT"` pattern).
+pub const ENDER_MONITOR_PEARL_TAG: &str = "#c:ender_pearls";
+
+/// The carried ender monitor recipe: its result and the exact ingredient counts
+/// its shaped pattern consumes (jar `data/rftoolspower/recipe/ender_monitor.json`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnderMonitorRecipe {
+    /// The result item id (`result.id`).
+    pub result_id: &'static str,
+    /// How many ender monitors one craft makes (`result.count`, 1 in the jar).
+    pub result_count: u32,
+    /// `(item, count)` consumed per craft, aggregated per ingredient.
+    pub ingredients: &'static [(&'static str, u32)],
+}
+
+/// The ender monitor recipe, centred on [`ENDER_MONITOR_PARENT_BASE`].
+#[must_use]
+pub fn ender_monitor_recipe() -> EnderMonitorRecipe {
+    EnderMonitorRecipe {
+        result_id: "rftoolspower:ender_monitor",
+        result_count: 1,
+        // " o " / "rAr" / "TrT" in the jar's recipe.
+        ingredients: &[
+            (ENDER_MONITOR_PEARL_TAG, 1),
+            ("minecraft:redstone", 3),
+            (ENDER_MONITOR_PARENT_BASE, 1),
+            ("minecraft:redstone_torch", 2),
+        ],
+    }
+}
+
+/// Whether `centre_item` in the pattern's centre cell completes the ender
+/// monitor recipe: it centres on [`ENDER_MONITOR_PARENT_BASE`], so any other
+/// item (the stone differential) crafts nothing.
+#[must_use]
+pub fn ender_monitor_recipe_crafts(centre_item: &str) -> bool {
+    centre_item == ENDER_MONITOR_PARENT_BASE
 }
 
 #[cfg(test)]
@@ -4910,10 +4951,6 @@ mod tests {
             "the carved verdict the endergenic coverage row carries"
         );
         assert_eq!(
-            ENDER_PEARLS_BLOCKER, "#c:ender_pearls-absent",
-            "the carved verdict for the #c:ender_pearls ingredient"
-        );
-        assert_eq!(
             BLAZE_RODS_BLOCKER, "#c:rods/blaze-absent",
             "the carved verdict for the #c:rods/blaze ingredient"
         );
@@ -4948,6 +4985,38 @@ mod tests {
         assert!(
             !monitor_recipe_crafts("minecraft:stone"),
             "a stone centre is phase T's differential: nothing crafts"
+        );
+    }
+
+    // Slice 21 — the ender monitor recipe in a two-package game (jar
+    // `data/rftoolspower/recipe/ender_monitor.json` at 259ebd61…).
+
+    #[test]
+    fn the_ender_monitor_recipe_centres_on_the_parent_base() {
+        let recipe = ender_monitor_recipe();
+        assert_eq!(recipe.result_id, "rftoolspower:ender_monitor");
+        assert_eq!(recipe.result_count, 1, "one ender monitor per craft");
+        assert_eq!(
+            recipe.ingredients,
+            [
+                ("#c:ender_pearls", 1),
+                ("minecraft:redstone", 3),
+                ("rftoolsbase:machine_base", 1),
+                ("minecraft:redstone_torch", 2),
+            ],
+            "\" o \"/\"rAr\"/\"TrT\": 1 ender pearl (tag), 3 redstone, 1 machine base, 2 redstone torches"
+        );
+    }
+
+    #[test]
+    fn a_stone_centre_crafts_no_ender_monitor() {
+        assert!(
+            ender_monitor_recipe_crafts(ENDER_MONITOR_PARENT_BASE),
+            "the ender monitor crafts with the parent base in the centre"
+        );
+        assert!(
+            !ender_monitor_recipe_crafts("minecraft:stone"),
+            "a stone centre is the differential: nothing crafts"
         );
     }
 }
