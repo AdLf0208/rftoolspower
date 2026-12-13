@@ -7902,6 +7902,30 @@ mod tests {
         }
     }
 
+    // Slice 22 — likewise for the advanced dimensional-cell recipe.
+    #[test]
+    fn the_carried_advanced_cell_recipe_matches_the_runtime_spec() {
+        let json = include_str!("../data/rftoolspower/recipe/dimensionalcell_advanced.json");
+        let recipe = crate::runtime::dimcell_recipe(crate::runtime::DimTier::Advanced)
+            .expect("the advanced recipe is carried");
+        assert!(
+            json.contains(recipe.result_id),
+            "the result id in the carried recipe: {json}"
+        );
+        for (item, _) in recipe.ingredients {
+            assert!(
+                json.contains(item),
+                "{item} must be an ingredient of the carried recipe: {json}"
+            );
+        }
+        for row in ["R*R", "*K*"] {
+            assert!(
+                json.contains(row),
+                "pattern row {row} in the carried recipe"
+            );
+        }
+    }
+
     #[test]
     fn the_carried_normal_cell_recipe_matches_the_runtime_spec() {
         let json = include_str!("../data/rftoolspower/recipe/dimensionalcell.json");

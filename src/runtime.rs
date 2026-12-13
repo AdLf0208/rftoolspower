@@ -2257,10 +2257,17 @@ pub fn dim_restore_payload(payload: DimCellPayload, capacity: i32) -> DimCellPay
 /// recipes craft only in a game that also loads that package.
 pub const DIM_CELL_PARENT_FRAME: &str = "rftoolsbase:machine_frame";
 
-/// Why the advanced cell recipe stays blocked: its `*` ingredient is
-/// `rftoolsbase:infused_diamond`, which the parent package does not carry (0 hits in its
-/// 0.2.2 package, re-verified for slice 18).
-pub const DIM_CELL_ADVANCED_BLOCKER: &str = "rftoolsbase:infused_diamond-absent";
+/// The `*` ingredient of the advanced dimensional-cell recipe (jar
+/// `data/rftoolspower/recipe/dimensionalcell_advanced.json`: the `*K*` row, `*` =
+/// `rftoolsbase:infused_diamond`). It is carried by the `rftoolsbase` package
+/// (present in its 0.2.5 package census, slice 22 gate), so the recipe crafts
+/// only in a game that also loads that package.
+pub const DIM_CELL_ADVANCED_INFUSED_DIAMOND: &str = "rftoolsbase:infused_diamond";
+
+/// The centre item of the advanced dimensional-cell recipe (jar
+/// `data/rftoolspower/recipe/dimensionalcell_advanced.json`: `K` =
+/// `rftoolspower:dimensionalcell`, this port's own normal tier).
+pub const DIM_CELL_ADVANCED_CENTRE: &str = "rftoolspower:dimensionalcell";
 
 /// One carried dimensional-cell recipe: its result and the exact ingredient counts its
 /// shaped pattern consumes (jar `data/rftoolspower/recipe/dimensionalcell*.json`).
@@ -2276,8 +2283,10 @@ pub struct DimCellRecipe {
     pub ingredients: &'static [(&'static str, u32)],
 }
 
-/// The recipe for a cell tier, or `None` where a parent item is absent: the advanced (and
-/// creative) recipe needs `rftoolsbase:infused_diamond` ([`DIM_CELL_ADVANCED_BLOCKER`]).
+/// The recipe for a cell tier, or `None` for the creative tier, which has no
+/// recipe upstream. The advanced tier's `*` cells are
+/// [`DIM_CELL_ADVANCED_INFUSED_DIAMOND`] and its centre is
+/// [`DIM_CELL_ADVANCED_CENTRE`].
 #[must_use]
 pub fn dimcell_recipe(tier: DimTier) -> Option<DimCellRecipe> {
     match tier {
@@ -2306,21 +2315,32 @@ pub fn dimcell_recipe(tier: DimTier) -> Option<DimCellRecipe> {
                 ("minecraft:emerald", 1),
             ],
         }),
-        // R*R / *K* / R*R needs rftoolsbase:infused_diamond, which the parent package
-        // does not carry ([`DIM_CELL_ADVANCED_BLOCKER`]); creative has no recipe upstream.
-        DimTier::Advanced | DimTier::Creative => None,
+        DimTier::Advanced => Some(DimCellRecipe {
+            tier,
+            result_id: "rftoolspower:dimensionalcell_advanced",
+            result_count: 1,
+            // R*R / *K* / R*R in the jar's recipe.
+            ingredients: &[
+                ("minecraft:redstone_block", 4),
+                (DIM_CELL_ADVANCED_INFUSED_DIAMOND, 4),
+                (DIM_CELL_ADVANCED_CENTRE, 1),
+            ],
+        }),
+        // Creative has no recipe upstream.
+        DimTier::Creative => None,
     }
 }
 
 /// Whether `centre_item` in the pattern's centre cell completes this tier's recipe: the
-/// simple and normal patterns centre on [`DIM_CELL_PARENT_FRAME`], so any other item
-/// (the stone differential) crafts nothing; the advanced recipe never completes here
-/// because its `infused_diamond` ingredient is absent.
+/// simple and normal patterns centre on [`DIM_CELL_PARENT_FRAME`], the advanced
+/// pattern on [`DIM_CELL_ADVANCED_CENTRE`], so any other item (the stone
+/// differential) crafts nothing. The creative tier has no recipe upstream.
 #[must_use]
 pub fn dimcell_recipe_crafts(tier: DimTier, centre_item: &str) -> bool {
     match tier {
         DimTier::Simple | DimTier::Normal => centre_item == DIM_CELL_PARENT_FRAME,
-        DimTier::Advanced | DimTier::Creative => false,
+        DimTier::Advanced => centre_item == DIM_CELL_ADVANCED_CENTRE,
+        DimTier::Creative => false,
     }
 }
 
@@ -4885,18 +4905,42 @@ mod tests {
         );
     }
 
+    // Slice 22 — the advanced cell recipe in a two-package game (jar
+    // `data/rftoolspower/recipe/dimensionalcell_advanced.json` at 259ebd61…):
+    // R*R/*K*/R*R, R = minecraft:redstone_block (4 corners), * =
+    // rftoolsbase:infused_diamond (4 edge-mid cells), K =
+    // rftoolspower:dimensionalcell (centre) -> dimensionalcell_advanced x1.
     #[test]
-    fn the_advanced_cell_recipe_stays_blocked_on_the_absent_infused_diamond() {
-        assert_eq!(dimcell_recipe(DimTier::Advanced), None);
-        assert_eq!(dimcell_recipe(DimTier::Creative), None);
+    fn the_advanced_cell_recipe_centres_on_the_normal_cell() {
+        let recipe = dimcell_recipe(DimTier::Advanced).expect("the advanced recipe is carried");
+        assert_eq!(recipe.result_id, "rftoolspower:dimensionalcell_advanced");
+        assert_eq!(recipe.result_count, 1, "one advanced cell per craft");
         assert_eq!(
-            DIM_CELL_ADVANCED_BLOCKER, "rftoolsbase:infused_diamond-absent",
-            "the carved verdict the coverage row carries"
+            recipe.ingredients,
+            [
+                ("minecraft:redstone_block", 4),
+                ("rftoolsbase:infused_diamond", 4),
+                ("rftoolspower:dimensionalcell", 1),
+            ],
+            "R*R/*K*/R*R: 4 redstone blocks, 4 infused diamonds, 1 normal cell"
         );
-        assert!(!dimcell_recipe_crafts(
-            DimTier::Advanced,
-            "rftoolspower:dimensionalcell"
-        ));
+        assert_eq!(dimcell_recipe(DimTier::Creative), None);
+    }
+
+    #[test]
+    fn a_wrong_centre_crafts_no_advanced_cell() {
+        assert!(
+            dimcell_recipe_crafts(DimTier::Advanced, "rftoolspower:dimensionalcell"),
+            "the advanced cell crafts with the normal cell in the centre"
+        );
+        assert!(
+            !dimcell_recipe_crafts(DimTier::Advanced, "minecraft:stone"),
+            "a stone centre is the differential: nothing crafts"
+        );
+        assert!(
+            !dimcell_recipe_crafts(DimTier::Advanced, DIM_CELL_PARENT_FRAME),
+            "the parent frame (the simple/normal centre) is not the advanced centre"
+        );
     }
 
     #[test]
