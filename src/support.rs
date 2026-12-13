@@ -7833,6 +7833,29 @@ mod tests {
         }
     }
 
+    // Slice 19 — likewise for the coal generator recipe.
+    #[test]
+    fn the_carried_generator_recipe_matches_the_runtime_spec() {
+        let json = include_str!("../data/rftoolspower/recipe/coalgenerator.json");
+        let recipe = crate::runtime::generator_recipe();
+        assert!(
+            json.contains(recipe.result_id),
+            "the result id in the carried recipe: {json}"
+        );
+        for (item, _) in recipe.ingredients {
+            assert!(
+                json.contains(item),
+                "{item} must be an ingredient of the carried recipe: {json}"
+            );
+        }
+        for row in ["cTc", "cFc"] {
+            assert!(
+                json.contains(row),
+                "pattern row {row} in the carried recipe"
+            );
+        }
+    }
+
     #[test]
     fn the_carried_normal_cell_recipe_matches_the_runtime_spec() {
         let json = include_str!("../data/rftoolspower/recipe/dimensionalcell.json");

@@ -2324,6 +2324,63 @@ pub fn dimcell_recipe_crafts(tier: DimTier, centre_item: &str) -> bool {
     }
 }
 
+/// The parent item at the centre of the coal generator recipe (jar
+/// `data/rftoolspower/recipe/coalgenerator.json`: the `cFc` row, `F` =
+/// `rftoolsbase:machine_frame`). It is carried by the `rftoolsbase` package, so the
+/// recipe crafts only in a game that also loads that package.
+pub const GENERATOR_PARENT_FRAME: &str = "rftoolsbase:machine_frame";
+
+/// The coal ingredient of the coal generator recipe, as the tag the jar declares
+/// (`#minecraft:coals`, six cells of the `cTc`/`cFc`/`cTc` pattern).
+pub const GENERATOR_COAL_TAG: &str = "#minecraft:coals";
+
+/// Why recipes naming `rftoolsbase:infused_enderpearl` stay blocked: the parent
+/// package does not carry it (0 hits, re-verified for slice 19).
+pub const INFUSED_ENDERPEARL_BLOCKER: &str = "rftoolsbase:infused_enderpearl-absent";
+
+/// Why recipes naming `#c:ender_pearls` stay blocked: no tag file defines it in
+/// either tree (0 hits, re-verified for slice 19).
+pub const ENDER_PEARLS_BLOCKER: &str = "#c:ender_pearls-absent";
+
+/// Why recipes naming `#c:rods/blaze` stay blocked: no tag file defines it in
+/// either tree (0 hits, re-verified for slice 19).
+pub const BLAZE_RODS_BLOCKER: &str = "#c:rods/blaze-absent";
+
+/// The carried coal generator recipe: its result and the exact ingredient counts
+/// its shaped pattern consumes (jar `data/rftoolspower/recipe/coalgenerator.json`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GeneratorRecipe {
+    /// The result item id (`result.id`).
+    pub result_id: &'static str,
+    /// How many generators one craft makes (`result.count`, 1 in the jar).
+    pub result_count: u32,
+    /// `(item, count)` consumed per craft, aggregated per ingredient.
+    pub ingredients: &'static [(&'static str, u32)],
+}
+
+/// The coal generator recipe, centred on [`GENERATOR_PARENT_FRAME`].
+#[must_use]
+pub fn generator_recipe() -> GeneratorRecipe {
+    GeneratorRecipe {
+        result_id: "rftoolspower:coalgenerator",
+        result_count: 1,
+        // cTc / cFc / cTc in the jar's recipe.
+        ingredients: &[
+            (GENERATOR_COAL_TAG, 6),
+            ("minecraft:redstone_torch", 2),
+            (GENERATOR_PARENT_FRAME, 1),
+        ],
+    }
+}
+
+/// Whether `centre_item` in the pattern's centre cell completes the generator
+/// recipe: it centres on [`GENERATOR_PARENT_FRAME`], so any other item (the stone
+/// differential) crafts nothing.
+#[must_use]
+pub fn generator_recipe_crafts(centre_item: &str) -> bool {
+    centre_item == GENERATOR_PARENT_FRAME
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4771,5 +4828,52 @@ mod tests {
                 "{tier:?} with a stone centre is the differential: nothing crafts"
             );
         }
+    }
+
+    // Slice 19 — the coal generator recipe in a two-package game (jar
+    // `data/rftoolspower/recipe/coalgenerator.json` at 259ebd61…).
+
+    #[test]
+    fn the_coal_generator_recipe_centres_on_the_parent_frame() {
+        let recipe = generator_recipe();
+        assert_eq!(recipe.result_id, "rftoolspower:coalgenerator");
+        assert_eq!(recipe.result_count, 1, "one generator per craft");
+        assert_eq!(
+            recipe.ingredients,
+            [
+                ("#minecraft:coals", 6),
+                ("minecraft:redstone_torch", 2),
+                ("rftoolsbase:machine_frame", 1),
+            ],
+            "cTc/cFc/cTc: 6 coals (tag), 2 redstone torches, 1 machine frame"
+        );
+    }
+
+    #[test]
+    fn a_stone_centre_crafts_no_coal_generator() {
+        assert!(
+            generator_recipe_crafts(GENERATOR_PARENT_FRAME),
+            "the generator crafts with the parent frame in the centre"
+        );
+        assert!(
+            !generator_recipe_crafts("minecraft:stone"),
+            "a stone centre is the differential: nothing crafts"
+        );
+    }
+
+    #[test]
+    fn the_absent_parent_parts_stay_blocked_per_part() {
+        assert_eq!(
+            INFUSED_ENDERPEARL_BLOCKER, "rftoolsbase:infused_enderpearl-absent",
+            "the carved verdict the endergenic coverage row carries"
+        );
+        assert_eq!(
+            ENDER_PEARLS_BLOCKER, "#c:ender_pearls-absent",
+            "the carved verdict for the #c:ender_pearls ingredient"
+        );
+        assert_eq!(
+            BLAZE_RODS_BLOCKER, "#c:rods/blaze-absent",
+            "the carved verdict for the #c:rods/blaze ingredient"
+        );
     }
 }
