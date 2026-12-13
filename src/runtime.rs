@@ -2381,6 +2381,48 @@ pub fn generator_recipe_crafts(centre_item: &str) -> bool {
     centre_item == GENERATOR_PARENT_FRAME
 }
 
+/// The parent item at the centre of the power monitor recipe (jar
+/// `data/rftoolspower/recipe/power_monitor.json`: the `rAr` row, `A` =
+/// `rftoolsbase:machine_base`). It is carried by the `rftoolsbase` package, so the
+/// recipe crafts only in a game that also loads that package.
+pub const MONITOR_PARENT_BASE: &str = "rftoolsbase:machine_base";
+
+/// The carried power monitor recipe: its result and the exact ingredient counts
+/// its shaped pattern consumes (jar `data/rftoolspower/recipe/power_monitor.json`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MonitorRecipe {
+    /// The result item id (`result.id`).
+    pub result_id: &'static str,
+    /// How many monitors one craft makes (`result.count`, 1 in the jar).
+    pub result_count: u32,
+    /// `(item, count)` consumed per craft, aggregated per ingredient.
+    pub ingredients: &'static [(&'static str, u32)],
+}
+
+/// The power monitor recipe, centred on [`MONITOR_PARENT_BASE`].
+#[must_use]
+pub fn monitor_recipe() -> MonitorRecipe {
+    MonitorRecipe {
+        result_id: "rftoolspower:power_monitor",
+        result_count: 1,
+        // " P " / "rAr" / " R " in the jar's recipe.
+        ingredients: &[
+            ("minecraft:comparator", 1),
+            ("minecraft:redstone", 2),
+            (MONITOR_PARENT_BASE, 1),
+            ("minecraft:redstone_block", 1),
+        ],
+    }
+}
+
+/// Whether `centre_item` in the pattern's centre cell completes the monitor
+/// recipe: it centres on [`MONITOR_PARENT_BASE`], so any other item (the stone
+/// differential of phase T) crafts nothing.
+#[must_use]
+pub fn monitor_recipe_crafts(centre_item: &str) -> bool {
+    centre_item == MONITOR_PARENT_BASE
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4874,6 +4916,38 @@ mod tests {
         assert_eq!(
             BLAZE_RODS_BLOCKER, "#c:rods/blaze-absent",
             "the carved verdict for the #c:rods/blaze ingredient"
+        );
+    }
+
+    // Slice 20 — the power monitor recipe in a two-package game (jar
+    // `data/rftoolspower/recipe/power_monitor.json` at 259ebd61…).
+
+    #[test]
+    fn the_power_monitor_recipe_centres_on_the_parent_base() {
+        let recipe = monitor_recipe();
+        assert_eq!(recipe.result_id, "rftoolspower:power_monitor");
+        assert_eq!(recipe.result_count, 1, "one monitor per craft");
+        assert_eq!(
+            recipe.ingredients,
+            [
+                ("minecraft:comparator", 1),
+                ("minecraft:redstone", 2),
+                ("rftoolsbase:machine_base", 1),
+                ("minecraft:redstone_block", 1),
+            ],
+            "\" P \"/\"rAr\"/\" R \": 1 comparator, 2 redstone, 1 machine base, 1 redstone block"
+        );
+    }
+
+    #[test]
+    fn a_stone_centre_crafts_no_power_monitor() {
+        assert!(
+            monitor_recipe_crafts(MONITOR_PARENT_BASE),
+            "the monitor crafts with the parent base in the centre"
+        );
+        assert!(
+            !monitor_recipe_crafts("minecraft:stone"),
+            "a stone centre is phase T's differential: nothing crafts"
         );
     }
 }
