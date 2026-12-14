@@ -2531,6 +2531,60 @@ pub fn cell1_recipe_crafts(centre_item: &str) -> bool {
     centre_item == CELL1_PARENT_FRAME
 }
 
+/// The parent item at the centre of the endergenic recipe (jar
+/// `data/rftoolspower/recipe/endergenic.json`: the `ZFZ` row, `F` =
+/// `rftoolsbase:machine_frame`).
+pub const ENDERGENIC_PARENT_FRAME: &str = "rftoolsbase:machine_frame";
+
+/// The parent's infused pearl in the endergenic recipe's two edge-mid cells
+/// (jar `Z` cells; owner tree is the `rftoolsbase` package).
+pub const ENDERGENIC_INFUSED_PEARL: &str = "rftoolsbase:infused_enderpearl";
+
+/// The endergenic recipe's pearl tag (`o` cells; the parent package ships
+/// `data/c/tags/item/ender_pearls.json` = `minecraft:ender_pearl`).
+pub const ENDERGENIC_PEARL_TAG: &str = "#c:ender_pearls";
+
+/// The carried endergenic recipe: its result and the exact ingredient counts
+/// its shaped pattern consumes (jar `data/rftoolspower/recipe/endergenic.json`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EndergenicRecipe {
+    /// The result item id (`result.id`).
+    pub result_id: &'static str,
+    /// How many cells one craft makes (`result.count`, 1 in the jar).
+    pub result_count: u32,
+    /// `(item, count)` consumed per craft, aggregated per ingredient.
+    pub ingredients: &'static [(&'static str, u32)],
+}
+
+/// The pearl injector's recipe stays `blocked(#c:chests-absent)`: no package
+/// loaded beside this one defines `data/c/tags/item/chests.json` at the pin
+/// (gate log `endergenic-recipe-gate.log`), so its `C` cell can never match.
+pub const INJECTOR_CHEST_TAG_BLOCKER: &str = "#c:chests-absent";
+
+/// The endergenic recipe, centred on [`ENDERGENIC_PARENT_FRAME`].
+#[must_use]
+pub fn endergenic_recipe() -> EndergenicRecipe {
+    EndergenicRecipe {
+        result_id: "rftoolspower:endergenic",
+        result_count: 1,
+        // "dod"/"ZFZ"/"dod" in the jar's recipe.
+        ingredients: &[
+            ("minecraft:diamond", 4),
+            (ENDERGENIC_PEARL_TAG, 2),
+            (ENDERGENIC_INFUSED_PEARL, 2),
+            (ENDERGENIC_PARENT_FRAME, 1),
+        ],
+    }
+}
+
+/// Whether `centre_item` in the pattern's centre cell completes the
+/// endergenic recipe: it centres on [`ENDERGENIC_PARENT_FRAME`], so any other
+/// item (the stone differential of phase AK) crafts nothing.
+#[must_use]
+pub fn endergenic_recipe_crafts(centre_item: &str) -> bool {
+    centre_item == ENDERGENIC_PARENT_FRAME
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5143,6 +5197,47 @@ mod tests {
         assert!(
             !cell1_recipe_crafts(CELL1_POWER_CORE),
             "the own core in the centre is not the frame: nothing crafts"
+        );
+    }
+
+    // Slice 24 — the endergenic recipe in a two-package game (jar
+    // `data/rftoolspower/recipe/endergenic.json` at 259ebd61…).
+
+    #[test]
+    fn the_endergenic_recipe_centres_on_the_parent_frame_with_infused_pearls() {
+        let recipe = endergenic_recipe();
+        assert_eq!(recipe.result_id, "rftoolspower:endergenic");
+        assert_eq!(recipe.result_count, 1, "one endergenic per craft");
+        assert_eq!(
+            recipe.ingredients,
+            [
+                ("minecraft:diamond", 4),
+                (ENDERGENIC_PEARL_TAG, 2),
+                (ENDERGENIC_INFUSED_PEARL, 2),
+                (ENDERGENIC_PARENT_FRAME, 1),
+            ],
+            "\"dod\"/\"ZFZ\"/\"dod\": 4 diamond corners, 2 ender pearls (tag), 2 infused enderpearls, 1 parent machine frame centre"
+        );
+        assert_eq!(ENDERGENIC_PEARL_TAG, "#c:ender_pearls");
+        assert_eq!(
+            INJECTOR_CHEST_TAG_BLOCKER, "#c:chests-absent",
+            "the injector stays blocked on the absent c:chests tag (gate)"
+        );
+    }
+
+    #[test]
+    fn a_stone_centre_crafts_no_endergenic() {
+        assert!(
+            endergenic_recipe_crafts(ENDERGENIC_PARENT_FRAME),
+            "the endergenic crafts with the parent frame in the centre"
+        );
+        assert!(
+            !endergenic_recipe_crafts("minecraft:stone"),
+            "a stone centre is phase AK's differential: nothing crafts"
+        );
+        assert!(
+            !endergenic_recipe_crafts(ENDERGENIC_INFUSED_PEARL),
+            "an infused pearl in the centre is not the frame: nothing crafts"
         );
     }
 }
