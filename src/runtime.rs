@@ -2484,6 +2484,53 @@ pub fn ender_monitor_recipe_crafts(centre_item: &str) -> bool {
     centre_item == ENDER_MONITOR_PARENT_BASE
 }
 
+/// The parent item at the centre of the cell1 recipe (jar
+/// `data/rftoolspower/recipe/cell1.json`: the `KFK` row, `F` =
+/// `rftoolsbase:machine_frame`). It is carried by the `rftoolsbase` package, so
+/// the recipe crafts only in a game that also loads that package.
+pub const CELL1_PARENT_FRAME: &str = "rftoolsbase:machine_frame";
+
+/// This port's own edge-mid ingredient of the cell1 recipe (jar
+/// `data/rftoolspower/recipe/cell1.json`: the `K` cells of the `rKr`/`KFK`/`rKr`
+/// pattern).
+pub const CELL1_POWER_CORE: &str = "rftoolspower:power_core1";
+
+/// The carried cell1 recipe: its result and the exact ingredient counts its
+/// shaped pattern consumes (jar `data/rftoolspower/recipe/cell1.json`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cell1Recipe {
+    /// The result item id (`result.id`).
+    pub result_id: &'static str,
+    /// How many cells one craft makes (`result.count`, 1 in the jar).
+    pub result_count: u32,
+    /// `(item, count)` consumed per craft, aggregated per ingredient.
+    pub ingredients: &'static [(&'static str, u32)],
+}
+
+/// The cell1 recipe, centred on [`CELL1_PARENT_FRAME`] with
+/// [`CELL1_POWER_CORE`] in the four edge-mid cells.
+#[must_use]
+pub fn cell1_recipe() -> Cell1Recipe {
+    Cell1Recipe {
+        result_id: "rftoolspower:cell1",
+        result_count: 1,
+        // rKr / KFK / rKr in the jar's recipe.
+        ingredients: &[
+            ("minecraft:redstone", 4),
+            (CELL1_POWER_CORE, 4),
+            (CELL1_PARENT_FRAME, 1),
+        ],
+    }
+}
+
+/// Whether `centre_item` in the pattern's centre cell completes the cell1
+/// recipe: it centres on [`CELL1_PARENT_FRAME`], so any other item (the stone
+/// differential of phase AC) crafts nothing.
+#[must_use]
+pub fn cell1_recipe_crafts(centre_item: &str) -> bool {
+    centre_item == CELL1_PARENT_FRAME
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5061,6 +5108,41 @@ mod tests {
         assert!(
             !ender_monitor_recipe_crafts("minecraft:stone"),
             "a stone centre is the differential: nothing crafts"
+        );
+    }
+
+    // Slice 23 — the cell1 recipe in a two-package game (jar
+    // `data/rftoolspower/recipe/cell1.json` at 259ebd61…).
+
+    #[test]
+    fn the_cell1_recipe_centres_on_the_parent_frame_with_own_cores() {
+        let recipe = cell1_recipe();
+        assert_eq!(recipe.result_id, "rftoolspower:cell1");
+        assert_eq!(recipe.result_count, 1, "one cell1 per craft");
+        assert_eq!(
+            recipe.ingredients,
+            [
+                ("minecraft:redstone", 4),
+                ("rftoolspower:power_core1", 4),
+                ("rftoolsbase:machine_frame", 1),
+            ],
+            "\"rKr\"/\"KFK\"/\"rKr\": 4 redstone corners, 4 own power_core1 edge-mid, 1 parent machine frame centre"
+        );
+    }
+
+    #[test]
+    fn a_stone_centre_crafts_no_cell1() {
+        assert!(
+            cell1_recipe_crafts(CELL1_PARENT_FRAME),
+            "cell1 crafts with the parent frame in the centre"
+        );
+        assert!(
+            !cell1_recipe_crafts("minecraft:stone"),
+            "a stone centre is phase AC's differential: nothing crafts"
+        );
+        assert!(
+            !cell1_recipe_crafts(CELL1_POWER_CORE),
+            "the own core in the centre is not the frame: nothing crafts"
         );
     }
 }

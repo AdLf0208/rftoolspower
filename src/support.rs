@@ -7926,6 +7926,29 @@ mod tests {
         }
     }
 
+    // Slice 23 — likewise for the cell1 recipe.
+    #[test]
+    fn the_carried_cell1_recipe_matches_the_runtime_spec() {
+        let json = include_str!("../data/rftoolspower/recipe/cell1.json");
+        let recipe = crate::runtime::cell1_recipe();
+        assert!(
+            json.contains(recipe.result_id),
+            "the result id in the carried recipe: {json}"
+        );
+        for (item, _) in recipe.ingredients {
+            assert!(
+                json.contains(item),
+                "{item} must be an ingredient of the carried recipe: {json}"
+            );
+        }
+        for row in ["rKr", "KFK"] {
+            assert!(
+                json.contains(row),
+                "pattern row {row} in the carried recipe"
+            );
+        }
+    }
+
     #[test]
     fn the_carried_normal_cell_recipe_matches_the_runtime_spec() {
         let json = include_str!("../data/rftoolspower/recipe/dimensionalcell.json");
