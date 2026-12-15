@@ -19,9 +19,10 @@ PIN=7ec3f5b
 # channel instead; mirror that here or native-build refuses the mod tools.
 export HORIZON_SDK_BASE=${HORIZON_SDK_BASE:-$ROOT/_shared/sdk/7ec3f5b/channel}
 E2E_ROOT=${HORIZON_E2E_ROOT:-$HOME/.cache/horizon-e2e}
-LAUNCHER_VERSION=0.2.109
-# Release 0.2.109 refuses the new SDK `calls` asset (exit 10); proof legs use the
-# pin-built launcher via HORIZON_LAUNCHER_OVERRIDE (see launcher-game.sh).
+LAUNCHER_VERSION=0.2.110
+# Released 0.2.110 is calls-tolerant and primary; proof legs fall back to the
+# pin-built launcher via HORIZON_LAUNCHER_OVERRIDE only on a fresh refusal
+# (see launcher-game.sh).
 LAUNCHER=${HORIZON_LAUNCHER_OVERRIDE:-$ROOT/_shared/bin/launcher-$LAUNCHER_VERSION/horizon-launcher}
 DATA=$E2E_ROOT/root/data
 CONFIG=$E2E_ROOT/root/config

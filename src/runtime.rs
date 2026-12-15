@@ -2673,6 +2673,44 @@ pub fn powercore2_recipe_crafts(corner_item: &str) -> bool {
     corner_item == POWERCORE2_SHARD
 }
 
+/// The carried cell2 recipe: its result and the exact ingredient counts
+/// its shaped pattern consumes (jar
+/// `data/rftoolspower/recipe/cell2.json`, the inner shaped recipe of the
+/// `copy_components` wrapper).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cell2Recipe {
+    /// The result item id (`result.id`).
+    pub result_id: &'static str,
+    /// How many cells one craft makes (`result.count`, 1 in the jar).
+    pub result_count: u32,
+    /// `(item, count)` consumed per craft, aggregated per ingredient.
+    pub ingredients: &'static [(&'static str, u32)],
+}
+
+/// The cell2 recipe, centred on a `cell1` whose stored energy the
+/// `copy_components` kind copies onto the result.
+#[must_use]
+pub fn cell2_recipe() -> Cell2Recipe {
+    Cell2Recipe {
+        result_id: "rftoolspower:cell2",
+        result_count: 1,
+        // "rKr"/"KPK"/"rKr" in the jar's inner shaped recipe.
+        ingredients: &[
+            ("rftoolspower:power_core2", 4),
+            ("rftoolspower:cell1", 1),
+            ("minecraft:redstone", 4),
+        ],
+    }
+}
+
+/// The energy the cell2 result carries: the centre cell1's stored energy,
+/// copied verbatim (`Some(0)` stays a present zero; `None` — an unseeded
+/// centre with no stored-energy payload — copies nothing).
+#[must_use]
+pub fn cell2_copied_energy(centre_energy: Option<i64>) -> Option<i64> {
+    centre_energy
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5399,6 +5437,44 @@ mod tests {
         assert!(
             !powercore2_recipe_crafts("minecraft:emerald"),
             "an emerald corner is not the shard: nothing crafts"
+        );
+    }
+
+    // Slice 28 — the cell2 copy_components recipe (jar
+    // `data/rftoolspower/recipe/cell2.json` at 259ebd61…).
+
+    #[test]
+    fn the_cell2_recipe_centres_on_a_cell1_with_power_cores() {
+        let recipe = cell2_recipe();
+        assert_eq!(recipe.result_id, "rftoolspower:cell2");
+        assert_eq!(recipe.result_count, 1, "one cell2 per craft");
+        assert_eq!(
+            recipe.ingredients,
+            [
+                ("rftoolspower:power_core2", 4),
+                ("rftoolspower:cell1", 1),
+                ("minecraft:redstone", 4),
+            ],
+            "\"rKr\"/\"KPK\"/\"rKr\": 4 power cores, 1 centre cell1, 4 redstone corners"
+        );
+    }
+
+    #[test]
+    fn the_cell2_result_copies_the_centre_energy_verbatim() {
+        assert_eq!(
+            cell2_copied_energy(Some(12345)),
+            Some(12345),
+            "a seeded centre's energy rides onto the result"
+        );
+        assert_eq!(
+            cell2_copied_energy(Some(0)),
+            Some(0),
+            "a present zero stays a present zero, distinct from absent"
+        );
+        assert_eq!(
+            cell2_copied_energy(None),
+            None,
+            "an unseeded centre copies nothing"
         );
     }
 }

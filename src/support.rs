@@ -11,13 +11,14 @@ use std::sync::{Arc, LazyLock, Mutex};
 use mod_api::{
     self, BlockClick, BlockDropsEvent, BlockEntityEvent, BlockEntityPart, BlockEntityTickEvent,
     BlockEntityTickReply, BlockEntityTicksEvent, BlockPart, BlockSide, BlockSignalEvent,
-    BlockState, Command, CommandArgumentValue, Component, ComponentId, Compound, Direction, ENERGY,
-    EnergyHandler, Flow, Host, HostSide, HostTransaction, Identifier, InteractionResult,
-    IsSignalSourceEvent, ItemComponentHandler, ItemDrop, ItemKey, ItemPart, ItemPlace,
-    ItemResource, ItemStack, LevelHost, LevelRef, LevelSide, LevelTickPostEvent, ModContainer,
-    ModEnergyBuffer, NeighbourUpdate, OnBlockPlacedByEvent, Registrar, RegistrationContext,
-    RightClickBlockEvent, RunModCommandEvent, ServerHost, StateForPlacementEvent, Tag, Text,
-    Transaction, UseItemOnEvent, UseWithoutItemEvent,
+    BlockState, Command, CommandArgumentValue, Component, ComponentId, Compound, CraftingGrid,
+    CraftingRecipeCodec, CraftingRecipeKind, Direction, ENERGY, EnergyHandler, Flow, Host,
+    HostSide, HostTransaction, Identifier, InteractionResult, IsSignalSourceEvent,
+    ItemComponentHandler, ItemDrop, ItemKey, ItemPart, ItemPlace, ItemResource, ItemStack,
+    LevelHost, LevelRef, LevelSide, LevelTickPostEvent, ModContainer, ModEnergyBuffer,
+    NeighbourUpdate, OnBlockPlacedByEvent, Registrar, RegistrationContext, RightClickBlockEvent,
+    RunModCommandEvent, ServerHost, StateForPlacementEvent, Tag, Text, Transaction, UseItemOnEvent,
+    UseWithoutItemEvent,
 };
 
 use crate::runtime::{
@@ -232,6 +233,23 @@ pub(crate) fn declare(
     declare_cell(r, context, CELL1_TYPE, "cell1", CELL1, Tier::One);
     declare_cell(r, context, CELL2_TYPE, "cell2", CELL2, Tier::Two);
     declare_cell(r, context, CELL3_TYPE, "cell3", CELL3, Tier::Three);
+    // The cell2 recipe is the jar's `copy_components` wrapper: a registered
+    // crafting kind (slice 28) whose assemble copies the centre cell1's
+    // stored-energy payload onto the cell2 result, retagged to the cell2
+    // block entity type so placing it restores the copied store.
+    let cell2_result = r.item_key(CELL2);
+    let cell1_centre = r.item_key(CELL1);
+    let power_core2 = r.item_key("rftoolspower:power_core2");
+    let redstone = r.item_key("minecraft:redstone");
+    r.register_crafting_recipe_serializer(
+        "copy_components",
+        CopyComponentsKind {
+            result: cell2_result,
+            centre: cell1_centre,
+            core: power_core2,
+            redstone,
+        },
+    );
 
     // The dimensional cell: one block entity type for all four tiers, each with the pool's own
     // energy capability and a card slot. The link comes from the card's typed component.
@@ -355,6 +373,94 @@ pub(crate) fn declare(
 }
 
 /// Declare one powercell: its block entity type, its energy capability and its Part.
+/// The registered `rftoolspower:copy_components` kind (slice 28): the jar's
+/// McJtyLib wrapper around cell2's shaped recipe. `matches` is the inner
+/// `"rKr"/"KPK"/"rKr"` pattern by item id; `assemble` copies the centre
+/// cell1 stack's component patch onto the cell2 result, retagged to the
+/// cell2 block entity type (`cell2_result_patch`), so a seeded centre's
+/// stored energy rides to the result and an unseeded centre yields a plain
+/// cell2. The decoded value is the recipe object with `type` removed, as
+/// the pin hands it to `decode`.
+struct CopyComponentsKind {
+    result: ItemKey,
+    centre: ItemKey,
+    core: ItemKey,
+    redstone: ItemKey,
+}
+
+impl CraftingRecipeKind for CopyComponentsKind {
+    type Value = String;
+
+    fn codec(&self) -> Option<CraftingRecipeCodec<Self::Value>> {
+        Some(CraftingRecipeCodec::wire())
+    }
+
+    fn decode(&self, json: &str) -> Result<Self::Value, String> {
+        let value: mod_api::serde_json::Value =
+            mod_api::serde_json::from_str(json).map_err(|error| error.to_string())?;
+        let result = value
+            .get("recipe")
+            .and_then(|recipe| recipe.get("result"))
+            .and_then(|result| result.get("id"))
+            .and_then(mod_api::serde_json::Value::as_str);
+        if result == Some(CELL2) {
+            Ok(json.to_string())
+        } else {
+            Err(format!(
+                "copy_components recipes craft {CELL2}, not {result:?}"
+            ))
+        }
+    }
+
+    fn write(&self, value: &Self::Value) -> Result<String, String> {
+        let mut object: mod_api::serde_json::Value =
+            mod_api::serde_json::from_str(value).map_err(|error| error.to_string())?;
+        if let Some(map) = object.as_object_mut() {
+            map.insert(
+                "type".into(),
+                mod_api::serde_json::Value::String("rftoolspower:copy_components".into()),
+            );
+        }
+        Ok(object.to_string())
+    }
+
+    fn matches(&self, _value: &Self::Value, grid: CraftingGrid) -> bool {
+        if grid.width != 3 || grid.height != 3 || grid.cells.len() != 9 {
+            return false;
+        }
+        let expected = [
+            self.redstone,
+            self.core,
+            self.redstone,
+            self.core,
+            self.centre,
+            self.core,
+            self.redstone,
+            self.core,
+            self.redstone,
+        ];
+        grid.cells
+            .iter()
+            .zip(expected)
+            .all(|(cell, item)| cell.as_ref().is_some_and(|stack| stack.item() == item))
+    }
+
+    fn assemble(&self, _value: &Self::Value, grid: CraftingGrid) -> Option<ItemStack> {
+        let centre = grid.cells.get(4)?.as_ref()?;
+        let mut result = ItemStack::of(self.result);
+        if let Some(patch) = centre.components() {
+            let copied = cell2_result_patch(patch.as_nbt());
+            if Tag::Compound(copied.clone())
+                .get(BLOCK_ENTITY_DATA)
+                .is_some()
+            {
+                result.set_components(copied).ok()?;
+            }
+        }
+        Some(result)
+    }
+}
+
 fn declare_cell(
     r: &mut dyn Registrar,
     context: &RegistrationContext,
@@ -2018,6 +2124,21 @@ pub(crate) fn entity_data_patch(saved: &Compound, type_id: &str) -> Compound {
     payload.insert("id".into(), Tag::String(type_id.into()));
     let mut patch = Compound::new();
     patch.insert(BLOCK_ENTITY_DATA.into(), Tag::Compound(payload));
+    patch
+}
+
+/// The cell2 result's component patch: the centre cell1 item's patch with
+/// its block-entity payload retagged to the cell2 type, so placing the
+/// result restores the copied store (and a payload of another type is
+/// ignored, as at every placement). A centre with no payloadcopies an
+/// empty patch — the result is a plain, unseeded cell2.
+pub(crate) fn cell2_result_patch(centre_patch: &Compound) -> Compound {
+    let mut patch = centre_patch.clone();
+    if let Some(Tag::Compound(payload)) = Tag::Compound(patch.clone()).get(BLOCK_ENTITY_DATA) {
+        let mut payload = payload.clone();
+        payload.insert("id".into(), Tag::String(CELL2_TYPE_ID.into()));
+        patch.insert(BLOCK_ENTITY_DATA.into(), Tag::Compound(payload));
+    }
     patch
 }
 
@@ -6970,6 +7091,54 @@ mod tests {
     }
 
     #[test]
+    fn the_cell2_result_patch_retags_the_centre_payload() {
+        // Seeded centre: payload retagged to the cell2 type, energy verbatim.
+        let mut payload = Compound::new();
+        payload.insert("id".into(), Tag::String(CELL1_TYPE_ID.into()));
+        payload.insert(KEY_ENERGY.into(), Tag::Int(12_345));
+        let mut centre = Compound::new();
+        centre.insert(BLOCK_ENTITY_DATA.into(), Tag::Compound(payload));
+        let patch = Tag::Compound(cell2_result_patch(&centre));
+        let Some(Tag::Compound(data)) = patch.get(BLOCK_ENTITY_DATA) else {
+            panic!("the copied patch names the vanilla component");
+        };
+        let data = Tag::Compound(data.clone());
+        assert_eq!(
+            data.get("id"),
+            Some(&Tag::String(CELL2_TYPE_ID.into())),
+            "the copied payload names the cell2 block entity type"
+        );
+        assert_eq!(
+            int(&data, KEY_ENERGY),
+            12_345,
+            "the centre's stored energy rides to the result verbatim"
+        );
+        assert_eq!(
+            crate::runtime::cell2_copied_energy(Some(i64::from(int(&data, KEY_ENERGY)))),
+            Some(12_345)
+        );
+        // Unseeded centre: no payload to copy, the result stays plain.
+        let plain = Tag::Compound(cell2_result_patch(&Compound::new()));
+        assert_eq!(
+            plain.get(BLOCK_ENTITY_DATA),
+            None,
+            "an unseeded centre carries no payload to the result"
+        );
+        assert_eq!(crate::runtime::cell2_copied_energy(None), None);
+        // Present-zero centre: payload survives retagged, energy stays zero.
+        let mut zero = Compound::new();
+        zero.insert("id".into(), Tag::String(CELL1_TYPE_ID.into()));
+        zero.insert(KEY_ENERGY.into(), Tag::Int(0));
+        let mut centre_zero = Compound::new();
+        centre_zero.insert(BLOCK_ENTITY_DATA.into(), Tag::Compound(zero));
+        let patch_zero = Tag::Compound(cell2_result_patch(&centre_zero));
+        let Some(Tag::Compound(data_zero)) = patch_zero.get(BLOCK_ENTITY_DATA) else {
+            panic!("a present-zero payload still copies");
+        };
+        assert_eq!(int(&Tag::Compound(data_zero.clone()), KEY_ENERGY), 0);
+    }
+
+    #[test]
     fn a_cell3_store_rides_on_its_own_block_entity_type() {
         assert_eq!(cell_type_id(Tier::One), CELL1_TYPE_ID);
         assert_eq!(cell_type_id(Tier::Two), CELL2_TYPE_ID);
@@ -7988,6 +8157,33 @@ mod tests {
             );
         }
         for row in [" P ", "rAr", " R "] {
+            assert!(
+                json.contains(row),
+                "pattern row {row} in the carried recipe"
+            );
+        }
+    }
+
+    // Slice 28 — the carried cell2 recipe file the registered kind reads.
+    #[test]
+    fn the_carried_cell2_recipe_matches_the_runtime_spec() {
+        let json = include_str!("../data/rftoolspower/recipe/cell2.json");
+        let recipe = crate::runtime::cell2_recipe();
+        assert!(
+            json.contains("rftoolspower:copy_components"),
+            "the registered kind names the file type: {json}"
+        );
+        assert!(
+            json.contains(recipe.result_id),
+            "the result id in the carried recipe: {json}"
+        );
+        for (item, _) in recipe.ingredients {
+            assert!(
+                json.contains(item),
+                "{item} must be an ingredient of the carried recipe: {json}"
+            );
+        }
+        for row in ["rKr", "KPK"] {
             assert!(
                 json.contains(row),
                 "pattern row {row} in the carried recipe"
