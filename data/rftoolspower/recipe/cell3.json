@@ -1,0 +1,21 @@
+{
+  "recipe": {
+    "category": "misc",
+    "key": {
+      "K": "rftoolspower:power_core3",
+      "P": "rftoolspower:cell2",
+      "r": "minecraft:redstone"
+    },
+    "pattern": [
+      "rKr",
+      "KPK",
+      "rKr"
+    ],
+    "result": {
+      "count": 1,
+      "id": "rftoolspower:cell3"
+    },
+    "type": "minecraft:crafting_shaped"
+  },
+  "type": "rftoolspower:copy_components"
+}
