@@ -7995,6 +7995,29 @@ mod tests {
         }
     }
 
+    // Slice 27 — likewise for the power core 2 recipe.
+    #[test]
+    fn the_carried_powercore2_recipe_matches_the_runtime_spec() {
+        let json = include_str!("../data/rftoolspower/recipe/power_core2.json");
+        let recipe = crate::runtime::powercore2_recipe();
+        assert!(
+            json.contains(recipe.result_id),
+            "the result id in the carried recipe: {json}"
+        );
+        for (item, _) in recipe.ingredients {
+            assert!(
+                json.contains(item),
+                "{item} must be an ingredient of the carried recipe: {json}"
+            );
+        }
+        for row in ["ses", "rRr", "srs"] {
+            assert!(
+                json.contains(row),
+                "pattern row {row} in the carried recipe"
+            );
+        }
+    }
+
     #[test]
     fn the_carried_normal_cell_recipe_matches_the_runtime_spec() {
         let json = include_str!("../data/rftoolspower/recipe/dimensionalcell.json");

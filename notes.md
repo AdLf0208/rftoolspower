@@ -10,9 +10,24 @@
 # two-package game; slice 22: the advanced dimensional-cell recipe in a
 # two-package game; slice 23: the cell1 recipe in a two-package game; slice 24: the
 # endergenic recipe in a two-package game; slice 25: the power level recipe in a
-# two-package game, recut to 7ec3f5b)
+# two-package game, recut to 7ec3f5b; slice 26: injector + blazing recipes re-gate
+# (audit close, no recipe lands); slice 27: the power core 2 item + recipe)
 
-> **Current state (2026-12-15): power-level recipe two-package + recut, package 0.1.25 at pin
+> **Current state (2026-12-15): power core 2 item + recipe two-package, package 0.1.26 at pin
+> `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` / mixins `e59da909…`** — slice 27 carries the
+> `power_core2` item (own `horizon/item` declaration mirroring `power_core1`, jar
+> model/texture/lang) and proves its recipe crafts with rftoolsbase's content loaded
+> beside this package (4 parent `dimensionalshard` corners, 1 emerald, 3 redstone,
+> 1 redstone block centre); `cell2`'s `copy_components` recipe stays not carried.
+> The paragraph below is the 0.1.25 slice-26 audit-close state it supersedes:
+> slice 26 re-gate audit close, package unchanged 0.1.25 at pin
+> `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` / mixins `e59da909…`** — the pearl injector
+> and the three blazing recipes were re-censused per part on the current parent
+> (0.2.15 `ad2b31e6…`): `#c:chests` and `#c:rods/blaze` are absent from the parent
+> package, its tree and both prepared 26.3 roots, so all four stay
+> `blocked(<tag>-absent)` and no version landed. The paragraph below is the 0.1.25
+> power-level recipe state it supersedes:
+> power-level recipe two-package + recut, package 0.1.25 at pin
 > `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` / mixins `e59da909…`** — slice 25 recuts this
 > port from `11cd443` to `7ec3f5b` (runtime green at the new pin with no source
 > adaptations) and proves the power level's carried recipe crafts with rftoolsbase's
@@ -1223,7 +1238,7 @@ assumption that either lands at the 400th tick.
 | the store on the broken generator's item, clamped | tested (BB: a 999,995 FE item places as 999,995; the clamp is a unit test) |
 | persistence of the store, the rates and the rods | tested (BD: save + relaunch) |
 | the `blazing` command and its refusal | tested (AX–BD every line parsed by `tools/parse_blazing.py`; BE the stone-position refusal) |
-| the recipe | `blocked(rftoolsbase:machine_frame-absent, #c:rods/blaze-absent)` (BE proves the pattern crafts nothing) |
+| the recipe | `blocked(#c:rods/blaze-absent)` (BE proves the pattern crafts nothing; slice-26 recheck: frame/infused_diamond/redstone_block present in current parent, tag absent everywhere checked) |
 | the GUI, the rod's tooltip, the agitator and the infuser | not ported (gap 11; the agitator and infuser mutate a rod and are the next slice) |
 | the renderer and TOP/Jade | not ported (gap 6/11) |
 
@@ -1432,7 +1447,7 @@ own. Three *documented deviations*:
 | the store and the locks on the broken item | tested (the unit test's clamp; the payload names `rftoolspower:blazing_agitator_block_entity`) |
 | persistence of the store, the locks and the rods | tested (BM: save + quit + relaunch) |
 | the `agitator` / `agitatelock` commands and their refusals | tested (BF–BM every line parsed by `tools/parse_agitator.py`; BN the three refusals) |
-| the recipe | `blocked(rftoolsbase:machine_frame-absent, #c:rods/blaze-absent, #c:glass_blocks-absent, #c:ingots/iron-absent)` (BN proves the pattern crafts nothing) |
+| the recipe | `blocked(#c:rods/blaze-absent)` (BN proves the pattern crafts nothing; slice-26 recheck: frame + parent `#c:glass_blocks`/`#c:ingots/iron` tags present, rods/blaze tag absent everywhere checked) |
 | the GUI, the per-slot lock checkbox, the renderer, TOP/Jade | not ported (no GUI or renderer at this tier; the commands are the stand-ins) |
 | the blazing infuser (3 slots, the six catalysts, the 11-tick counter) | not ported (next slice; the catalyst table is recorded above) |
 | the infusable factor in the three writes | not ported (gap 3: no upgrade slot) |
@@ -1611,7 +1626,7 @@ then the catalyst, then the writes, then the move) are upstream's own. Two *docu
 | the store on the broken item, clamped | not in game (the unit test's clamp; the payload names `rftoolspower:blazing_infuser_block_entity`) |
 | persistence of the store and the counter | tested (the counter is saved every tick and read back; the relaunch is the agitator's BM on the same build) |
 | the `infuser` command and its refusal | tested (BO–BR every line parsed by `tools/parse_infuser.py`; BS the stone-position refusal) |
-| the recipe | `blocked(rftoolsbase:machine_frame-absent, rftoolsbase:dimensionalshard-absent, #c:rods/blaze-absent, #c:ingots/iron-absent)` (BS proves the pattern crafts nothing) |
+| the recipe | `blocked(#c:rods/blaze-absent)` (BS proves the pattern crafts nothing; slice-26 recheck: frame + dimensionalshard + parent `#c:ingots/iron` present, rods/blaze tag absent everywhere checked) |
 | the GUI, the renderer, TOP/Jade | not ported (no GUI or renderer at this tier; the command is the readout) |
 
 ## Slice 10 — the third powercell tier, `cell3` (package 0.1.9)
@@ -3557,6 +3572,200 @@ logs naming the final bytes. The parent package recut during the slice
 `918b32c5…`, pin `7ec3f5b` throughout); each leg logs the parent sha it
 loaded, and DX crafted on both `3271e855…` and `a39c7ec4…`.
 
+## Slice 26 — injector + blazing recipes re-gate: audit close, no recipe lands (package 0.1.25 unchanged)
+
+Gap line it comes from: slice 25's Next slice verbatim (re-gate the pearl
+injector and the three blazing recipes per part on the CURRENT parent
+package). Class **content**, tier **machines**. Outcome: **audit close** —
+every part of every recipe was re-censused on the current parent bytes and
+no recipe is expressible today, so no code, content or version changed;
+0.1.25 stays green byte-identical (proof below).
+
+### The census (evidence `../_shared/evidence/rftoolspower/injector-blazing-census.log`)
+
+Jar recipes cited file+line in the census log
+(`data/rftoolspower/recipe/{pearl_injector,blazing_generator,blazing_agitator,blazing_infuser}.json`
+in `rftoolspower-1.21-7.0.6.jar` `259ebd61…`): injector `" C "/"rFr"/" H "`
+(lines 18-22, `C` tag `c:chests` line 6); blazing generator
+`"XYX"/"RFR"/"XYX"` (lines 18-22, `X` tag `c:rods/blaze` line 12);
+blazing agitator `"XXX"/"GFG"/"iii"` (lines 18-22, `X` `c:rods/blaze`
+line 12, `G` `c:glass_blocks` line 9, `i` `c:ingots/iron` line 15);
+blazing infuser `"iXi"/"sFs"/"iXi"` (lines 18-22, `X` `c:rods/blaze`
+line 9, `i` `c:ingots/iron` line 12, `s` `rftoolsbase:dimensionalshard`
+line 15). Fresh census on the current parent package (0.2.15, 91,016 B,
+sha256 `ad2b31e6…`, pin `7ec3f5b`, 96 entries) plus its tree and both
+prepared 26.3 roots:
+
+| recipe | missing part | present parts (same census) | verdict |
+|---|---|---|---|
+| `pearl_injector` | `#c:chests` — 0 entries / 0 text hits in parent package, 0 hits in parent tree (`grep c:chests` over `data/`+`assets/`), absent in both prepared roots | `machine_frame` (6 entries), redstone, hopper | `blocked(#c:chests-absent)` |
+| `blazing_generator` | `#c:rods/blaze` — 0/0 package, 0 hits tree, absent prepared | `machine_frame`, `infused_diamond` (5 entries), redstone blocks | `blocked(#c:rods/blaze-absent)` |
+| `blazing_agitator` | `#c:rods/blaze` — 0/0 as above | `machine_frame`; parent `#c:glass_blocks` = glass + tinted_glass; parent `#c:ingots/iron` = iron_ingot | `blocked(#c:rods/blaze-absent)` |
+| `blazing_infuser` | `#c:rods/blaze` — 0/0 as above | `machine_frame`, `dimensionalshard` (6 entries), parent `#c:ingots/iron` | `blocked(#c:rods/blaze-absent)` |
+
+Reconfirmed present (slice-25 surfaces intact): `machine_base` (6 entries)
+and this port's `power_level` (block/item/recipe entries in the 0.1.25
+package); the parent tree's `data/c/tags/item/` holds only blue dye,
+ender_pearls, glass_blocks, glass_panes, ingots/iron and stones — no
+chests or rods files. No new parent surface for these tags appeared
+between the slice-24/25 censuses (parents 0.2.9–0.2.15) and this one.
+
+### Unchanged-package proof (0.1.25 stays green)
+
+No product code, content or manifest changed this slice. Package
+re-measured before and after the census: `rftoolspower.hmod` 242,937 B,
+sha256 `2eda9e35696c073f882a6259ac4cef99c661de2c9a6fde05f5e74de48762abc1`
+(the slice-25 published bytes). Fresh proofs on those bytes: forwarded
+unit test **213 passed** (`injector-blazing/sdk-test-forwarded.log`, its
+PACKAGE line names the sha above; copied to canonical `sdk-test.log`
+after the forwarded run — the remote evidence sync otherwise restores the
+stale canonical, the slice-19 trap) and verify-sdk-package **1/1**
+(`injector-blazing/sdk-package.log`: package 242,937 B `2eda9e35…`,
+matches tree, tests 213, clippy/check/fits recorded, skills PASS). The
+slice-25 ladder and legs (build×2, check, fits `7ec3f5b made for`, DX/DW
+full run, SELFTEST, control) stand as the in-game record for these bytes;
+no new leg was needed because nothing landed. Queue state at boot: local
+slots 5/5 running, 18 waiting — the one compile step forwarded
+(`BUILD_LOCAL` unset); no scoped-local step was taken.
+
+### Coverage of the re-gated recipes (slice 26)
+
+| family | state |
+|---|---|
+| `pearl_injector` recipe | `blocked(#c:chests-absent)` (slice-26 census on parent 0.2.15 `ad2b31e6…`: tag absent in package, tree and both prepared roots; other parts present) |
+| `blazing_generator` recipe | `blocked(#c:rods/blaze-absent)` (slice-26 census: tag absent everywhere checked; frame/infused_diamond/redstone_block present) |
+| `blazing_agitator` recipe | `blocked(#c:rods/blaze-absent)` (slice-26 census: tag absent; frame + parent glass_blocks/ingots-iron tags present) |
+| `blazing_infuser` recipe | `blocked(#c:rods/blaze-absent)` (slice-26 census: tag absent; frame + dimensionalshard + parent ingots-iron present) |
+| power level recipe (slice 25) | tested (DX/AW unchanged; reconfirmed `machine_base` in current parent census) |
+| `power_core2` item + recipe | tested (slice 27, DY: item gives held x1 and its recipe crafts x1 with rftoolsbase's content loaded — 4 parent dimensional shards, 1 emerald, 3 redstone, 1 redstone block consumed exactly; diamond-for-shard pattern empty; `cell2`'s `copy_components` wrapper stays not carried) |
+
+No changelog: no version landed (0.1.26 not bumped, per the brief's
+audit-close rule).
+
+## Slice 27 — the power core 2 item + recipe, two-package (package 0.1.26)
+
+Gap line it comes from: slice 26's Next slice verbatim (carry
+`power_core2`, plain shaped recipe `"ses"/"rRr"/"srs"` on the parent
+dimensional shard, gated per part first). Class **content**, tier
+**machines** (data carry for the item, one crafting assertion).
+
+### Gate (evidence `../_shared/evidence/rftoolspower/powercore2-gate.log`)
+
+Jar (`rftoolspower-1.21-7.0.6.jar` `259ebd61…`): recipe
+`data/rftoolspower/recipe/power_core2.json:18-22` is `"ses"/"rRr"/"srs"` —
+`s` = `rftoolsbase:dimensionalshard` (line 15, x4 corners), `e` =
+`minecraft:emerald` (line 9, x1 top-mid), `r` = `minecraft:redstone`
+(lines 12, x3: mid pair + bottom-mid — row 3 is `srs`, not `ses`),
+`R` = `minecraft:redstone_block` (line 6, x1 centre) → result
+`rftoolspower:power_core2` x1 (lines 23-26), a plain item (jar model
+`assets/rftoolspower/models/item/power_core2.json`, texture carried
+byte-identical from the jar like `power_core1`'s, lang line 3
+"Power Core (Medium)"). Fresh parent census (0.2.15 `ad2b31e6…` at gate
+time, pin `7ec3f5b`): `dimensionalshard` present (6 entries incl.
+`horizon/item/dimensionalshard.json`, stick template); emerald/redstone/
+redstone_block are vanilla literals. Item surface mirrors `power_core1`:
+own `data/rftoolspower/horizon/item/power_core2.json` (stick template),
+client item def + model + texture, lang line, creative-tab entry,
+advancement, and the shaped recipe JSON in this package. `cell2`'s jar
+recipe is the `mcjtylib:copy_components` wrapper
+(`data/rftoolspower/recipe/cell2.json` type line) — gate-noted only,
+**not carried** this slice.
+
+Artefact correction during the slice: the first DY attempt placed an
+emerald at slot 107 (bottom-mid) from a misread of row 3, and the runtime
+spec initially carried emerald x2 / redstone x2 to match. The jar pattern
+itself (line 21: `"srs"`) proves emerald x1 / redstone x3; the spec test
+was corrected first (red: 215 passed/1 failed,
+`powercore2/red-powercore2-counts.log`), then the impl and the harness
+placement (attempt 1 kept as `attempt1-powercore2only-pattern-log.log`).
+
+### Red → green
+
+`../_shared/evidence/rftoolspower/red-powercore2recipe.log`: forwarded —
+213 passed, 3 failed, each `not yet implemented: powercore2_recipe /
+powercore2_recipe_crafts is not written yet`. Green: **216 passed** — 2
+runtime tests pin `powercore2_recipe` (4 shards, 1 emerald, 3 redstone,
+1 redstone block → `power_core2` x1) and `powercore2_recipe_crafts`
+(shard corners craft; diamond and emerald corners do not), plus 1
+support test tying the spec to the carried recipe JSON
+(`ses`/`rRr`/`srs` rows). Bump 0.1.25 → **0.1.26** (grep-verified unused).
+
+### In game (evidence under `../_shared/evidence/rftoolspower/powercore2/` and copies in `../_shared/evidence/rftoolspower-e2e/`)
+
+Headless (`--offscreen`, no screenshot): no visual claim.
+
+| log | verdict |
+|---|---|
+| `e2e-powercore2only.log` | **PASS**, `EXIT:0` — DY focused, parent `9fd1007a…` |
+| `e2e-powercore2.log` | **PASS**, `EXIT:0` — the whole port A–DY in one run (DI–DL, DM/DN, DO/DP, DQ/DR, DS/DT, DU, DV, DW, DX green in the same run, relative counts preserved), parent `9fd1007a…` |
+| `e2e-powercore2-selftest.log` | `FAIL: selftest: the power core 2 recipe crafted 'rftoolspower:power_core2' (artefact: rftoolspower:power_core2 x1), so asserting rftoolspower:power_core1 fails — the assertion is alive`, `EXIT:1`, parent `b1ff3e35…` (0.2.17) |
+| `e2e-powercore2-control.log` | `FAIL: ctl place at 302,101,0 failed: {"error":"no rftoolspower:coalgenerator in the inventory"}`, `EXIT:1`, parent `b1ff3e35…` |
+
+| phase | what it asserts (observed) |
+|---|---|
+| DY give-gate | `give rftoolsbase:dimensionalshard` → held x1 and `give rftoolspower:power_core2` → held x1, else the leg fails naming `blocked(parent-symbol: dimensionalshard)` / `blocked(own-symbol: power_core2)` |
+| DY craft | exact `ses/rRr/srs` pattern (exact counts given first: 4 shards, 1 emerald, 3 redstone, 1 redstone block) → result slot `rftoolspower:power_core2`, parked x1, **every ingredient at exactly 0 left** |
+| DY differential (same phase, after the craft consumed the grid) | diamonds in the four shard corners, rest exact → result slot **empty** (parsed) |
+
+Counterfactual: `SELFTEST=powercore2-recipe` asserts
+`rftoolspower:power_core1` in DY's result slot and fails naming the
+observed `rftoolspower:power_core2`; the diamond pattern is DY's
+differential. The parent recut during the slice (0.2.15 `ad2b31e6…` at
+gate → `9fd1007a…` on the focused/full legs → 0.2.17 `b1ff3e35…` on
+selftest/control, pin `7ec3f5b` throughout); each leg logs its parent
+sha, and DY crafted on both of the latter two.
+
+### Coverage of the power core 2 family (slice 27)
+
+| family | state |
+|---|---|
+| `power_core2` item (horizon declaration, client def, model, texture, lang, creative tab, advancement) | tested (DY give-gate held x1 parsed; unit/support tests pin the registration files' shape via the recipe tie) |
+| `power_core2` recipe (shard corners, emerald top-mid, redstone mid pair + bottom-mid, redstone block centre) | tested (DY focused and in the full run: result id + x1 parsed, ingredients consumed exactly incl. 4 parent shards; diamond-for-shard pattern empty) |
+| `cell2` recipe | not ported: the `mcjtylib:copy_components` wrapper around the shaped cell2 recipe is **not carried** (gate-note only this slice; its component-copy surface is the Next slice's gate) |
+| `pearl_injector` recipe | `blocked(#c:chests-absent)` (slice-26 census re-affirmed: parent 0.2.15 `ad2b31e6…`, tag absent package/tree/prepared) |
+| blazing recipes (generator/agitator/infuser) | `blocked(#c:rods/blaze-absent)` (slice-26 census re-affirmed likewise) |
+
+### Changelog for 0.1.26
+
+> The power core 2 item and its recipe now ship and are proven in a
+> two-package game: `rftoolspower:power_core2` gives held x1 and crafts
+> x1 from exactly 4 rftoolsbase:dimensionalshard, 1 emerald, 3 redstone
+> and 1 redstone block, every ingredient consumed. The same pattern
+> with diamonds where the shards belong crafts nothing. The cell2
+> recipe's copy_components wrapper stays not carried, and the pearl
+> injector and blazing recipes stay blocked on their absent tags.
+> Version 0.1.26.
+
+### Artifact (0.1.26)
+
+| File | Size | SHA-256 | Entries |
+|---|---:|---|---:|
+| `rftoolspower.hmod` (port root) | 248,054 B | `67d737b3f7cee280d9ff9c18f2b9a7c338bad5999dd9a475a2274937979153be` | 200 |
+
+Built twice forwarded (byte-identical, no packed Cargo.lock), check
+green, fits `7ec3f5b made for` (forwarded), verify-sdk-package 1/1 (216
+tests), licence check green on tree and package, and all in-game legs
+ran on these bytes. The 0.1.25 artifact was 242,937 B / `2eda9e35…` at
+the same pin; the count-correction rebuild (emerald/redstone counts)
+moved the candidate from the first 0.1.26 build `5897d223…` to the
+final bytes above.
+
+Build coordination: queue checked first (boot: local slots 5/5 running,
+16 waiting → compile steps forwarded, `BUILD_LOCAL` unset, bare PATH
+`cargo horizon-mod`). Scoped-local only with a fresh logged forwarded
+failure of the exact step/leg: the two-mod launcher game builds
+(pin-built override, after the forwarded `set CTL=`/`EXPORT_BUILD_EXIT:7`
+attempts logged per leg in `powercore2/`), and the e2e legs themselves
+(forwarded attempts logged per exact leg — focused and selftest/control
+at `set CTL=` EXIT:1, the full leg at EXIT:127 path-doubling — then the
+slice-19 scoped-local form from the campaign root with the launcher env
+exported, script path never doubled locally). Fits forwarded clean this
+slice (`7ec3f5b made for`). Canonical sdk-test/clippy/fmt/check/fits/
+package/licence logs were refreshed from this slice's forwarded logs
+after the last forwarded run (a remote evidence sync otherwise restores
+stale canonicals). Tier G skipped (the brief names no author repo or
+workflow).
+
 ## Gaps (the rest of the mod)
 
 1. ~~**The FE push into a neighbour**~~ — **ported in slice 2**: `handleSendingEnergy` offers
@@ -3646,7 +3855,7 @@ loaded, and DX crafted on both `3271e855…` and `a39c7ec4…`.
 | the store on the broken generator's item, and the clamp | tested (AJ: 3,000 carried and restored; the clamp is a unit test) |
 | persistence of the store, the arrival mode and the link | tested (AM: save + quit + relaunch) |
 | the `endergenic`, `injector` and `enderlink` commands and their refusals | tested (AE–AM every line parsed by `tools/parse_ender.py`/`parse_injector.py`; AL the three refusals) |
-| the two recipes | endergenic tested (slice 24, DW: crafts x1 in the two-package game from 4 diamonds, 2 `#c:ender_pearls`, 2 parent `infused_enderpearl`, 1 parent `machine_frame`, all consumed exactly; AK's stone pattern empty in the same run); pearl injector `blocked(#c:chests-absent)` per part (gate rechecks on the current parent: 0 entries / 0 hits; AK still proves the single-package pattern crafts nothing there) |
+| the two recipes | endergenic tested (slice 24, DW: crafts x1 in the two-package game from 4 diamonds, 2 `#c:ender_pearls`, 2 parent `infused_enderpearl`, 1 parent `machine_frame`, all consumed exactly; AK's stone pattern empty in the same run); pearl injector `blocked(#c:chests-absent)` per part (gate rechecks on the current parent: 0 entries / 0 hits, slice-26 recheck on parent 0.2.15 `ad2b31e6…` again 0/0 in package, tree and both prepared roots; AK still proves the single-package pattern crafts nothing there) |
 | the ender monitor, its three modes and the `fireMonitors` notice | tested (AN–AQ: the mode from its item and the command, the one-tick pulse, the lost differential, the idle landing that pulses both modes; see the ender-monitor table below) |
 | the endergenic GUI, the stats window and the renderer (the floating pearl, the good/bad flash) | not ported (gap 10; no GUI and no renderer in a `machines` slice) |
 | the infusable factors on the hold and the gain | tested (slice 13: CC/CD/CE — carrier gate, 300 at mode 1 / 450 at mode 2 = 3 × table, 333 a tick hold, stone refused; `SELFTEST=enderfactor` inverts both) |
@@ -3737,13 +3946,13 @@ loaded, and DX crafted on both `3271e855…` and `a39c7ec4…`.
 | the `cell` readout | tested (U–AB, every line parsed by `tools/parse_cell.py`) |
 | `cell1`'s recipe | tested (slice 23, DV: crafts x1 with rftoolsbase's content loaded — 4 redstone, 4 own power_core1, 1 parent machine frame consumed exactly; AC's stone-centre pattern empty is the differential) |
 | the power core's recipe | tested (AC: crafts once, consumes its diamond, redstone block and three redstones) |
-| `cell2`'s recipe | not ported: McJtyLib's `copy_components` wrapper needs `power_core2`, whose recipe needs `rftoolsbase:dimensional_shard` (the parent) — it could never craft here, so it is not carried |
+| `cell2`'s recipe | not ported: McJtyLib's `copy_components` wrapper is not carried (slice 27 carried `power_core2` itself, removing the shard half of the old blocker; the wrapper surface is its own gate — Next slice) |
 | `cell3`: 20,000,000 FE capacity and 4,000 a side (5,000 in a pair) | tested (BT: 5,000/20,000,000; BU: a cell3 beside a cell1 shares 5,000/20,500,000 over two cells, a cell3 with an air gap reads 0/20,000,000; BV: a lone cell3's OUTPUT moves `4,000 × Δt` from the two replies' own `t=`, receiver gains the same; BW: a pair moves `5,000 × Δt`; `SELFTEST=cell3` inverts BT) |
 | the carried `power_core3` recipe and item | tested (BX: the plain recipe with stones where `rftoolsbase:dimensionalshard` belongs crafts nothing; `give @s rftoolspower:power_core3` works; `rftoolspower:cell4` is refused). `cell3`'s `copy_components` recipe is not carried (cell2 precedent) |
 | the smart wrench, the GUI, the powercell card | not ported (gap 9) |
 | the connected-cell `upper`/`lower` models and the animated glow | not ported (the documented simplification) |
 
-Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review (slices 1–15; slice 15 read the artefact's data-copy path first, kept the payload/restore rule as two pure `#[must_use]` functions tested red-first with exact field names, fixed the pin's missing cell drop inside the one `block_drops` branch with registration-resolved item keys, and re-read every gate's `PACKAGE` sha; slice 14 kept the tier capacities/rates and the card-link rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]`, named the channel registry type instead of silencing `clippy::type_complexity`, and re-read the package sha in every gate log; slice 13 kept the two endergenic float rules in `runtime.rs` as pure functions tested red-first, carried the artefact's single-precision truncating casts with narrow `#[expect(…, reason = …)]`, moved the click to the single global owner so a stone is never placed, and re-read every gate's `PACKAGE` sha; slice 12 kept both infusion rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]` with the artefact's float arithmetic as the source and narrow `#[expect(…, reason = …)]` for the two truncating casts, folded the carrier and its level into one semantic argument when clippy counted eight, and re-read every gate's `PACKAGE` sha; slice 11 kept the charge rule in `runtime.rs` as a pure `charge_step` tested red-first; slice 9 followed the vendored `rust-best-practices` checks `cargo fmt` / `clippy -D warnings` / `cargo test`, its `#[must_use]`/`expect`-with-reason habits, the "group the arguments into a semantic type" rule for the readout, and `set -euo pipefail` in the gate script; the 2026-12-12 licence-fix + recut slice touched no Rust (runtime byte-identical), wrote the package-content licence check test-first (red on the pre-fix tree and package, green on the tree and the built package), root-caused the two-mod SDK_BASE build failure before fixing the harness, and re-read every gate exit and PACKAGE sha before recording; slice 16 gated the route first from the jar (slot 2, 30,000 FE a tick, no card required, pool when linked), kept the charge and pool-drain rules as pure `#[must_use]` functions in `runtime.rs` tested red-first, reused slice 11's level-tick-post queue and item-energy carrier instead of a second mechanism, measured the 30,000-a-tick window frozen between two replies' own `t=` stamps, and re-read every gate exit and PACKAGE sha before recording; slice 17 gated the copy slot first from the jar (`onUpdateSlot(1)` writes `getNetworkId()` onto any inserted card; slot 1's definition carries no `.in()`/`.out()` call), kept the click routing as one pure `#[must_use]` function (`dim_card_route`) tested red-first, wrote the channel onto the clicked stack inside its insert transaction (never a chat command), measured the hopper pull-out and the collected card's component in game, root-caused the void-fall collection loss before fixing the harness, and re-read every gate exit and PACKAGE sha before recording; slice 18 gated the cell recipes first from the jar plus the parent package (machine_frame present, infused_diamond 0 hits), kept the recipe spec as pure `#[must_use]` functions (`dimcell_recipe`, `dimcell_recipe_crafts`) tested red-first and tied to the carried JSONs by support tests, proved the shipped parent .hmod refuses to register its item at this pin and built the scratch content copy instead (tree untouched), and re-read every gate exit and PACKAGE sha before recording; slice 19 gated the generator recipe first from the jar plus the parent package (machine_frame present, infused_enderpearl / #c:ender_pearls / #c:rods/blaze 0 hits), kept the recipe spec as pure #[must_use] functions (generator_recipe, generator_recipe_crafts) tested red-first and tied to the carried JSON by a support test, reused slice 18's scratch content-copy route with the shipped parent .hmod refused, and re-read every gate exit and PACKAGE sha before recording; slice 20 gated the monitor recipe first from the jar plus the CURRENT parent package on disk (machine_base present in 0.2.3, comparator/redstone/redstone_block vanilla item literals, #c:rods/blaze still 0 hits; parent recut to 0.2.4 mid-slice and each leg logged its parent sha), kept the recipe spec as pure #[must_use] functions (monitor_recipe, monitor_recipe_crafts) tested red-first and tied to the carried JSON by a support test, reused slices 18-19's scratch content-copy route read-only, re-ran the canonical test/clippy/fmt logs scoped-local AFTER the e2e legs, and ; slice 21 gated the ender monitor recipe first from the jar plus the CURRENT parent package on disk (machine_base present in 0.2.5 e1a4ffac, #c:ender_pearls tag file minecraft:ender_pearl present, #c:rods/blaze still 0 hits; parent stable on every leg), kept the recipe spec as pure #[must_use] functions (ender_monitor_recipe, ender_monitor_recipe_crafts) tested red-first and tied to the carried JSON by a support test, removed the stale #c:ender_pearls-absent blocker, reused slices 18-20's scratch content-copy route read-only, re-ran the canonical test/clippy/fmt logs scoped-local AFTER the e2e legs, and re-read every gate exit and PACKAGE sha before recording; slice 22 gated the advanced dimcell recipe first from the jar (R*R/*K*/R*R decoded: R redstone_block corners, * rftoolsbase:infused_diamond edge-mid, K rftoolspower:dimensionalcell centre) plus the CURRENT parent package on disk (infused_diamond present in 0.2.5 e1a4ffac, #c:rods/blaze still 0 hits; parent recut to 0.2.6 33db6a7d mid-slice and each leg logged its parent sha), kept the recipe spec as pure #[must_use] functions (dimcell_recipe, dimcell_recipe_crafts) tested red-first and tied to the carried JSON by a support test, removed the stale DIM_CELL_ADVANCED_BLOCKER, reused slices 18-21's scratch content-copy route read-only, re-ran the canonical test/clippy/fmt logs scoped-local AFTER the e2e legs, and re-read every gate exit and PACKAGE sha before recording; slice 23 gated the cell1 recipe first from the jar plus the CURRENT parent package on disk (rKr/KFK/rKr decoded: r redstone corners, K own rftoolspower:power_core1 edge-mid, F rftoolsbase:machine_frame centre; machine_frame present in 0.2.6 33db6a7d, own power_core1 present by horizon/item declaration and AC, #c:rods/blaze still 0 hits; parent recut within 0.2.6 to 28fbc835 mid-slice and each leg logged its parent sha, DV crafted on both), kept the recipe spec as pure #[must_use] functions (cell1_recipe, cell1_recipe_crafts) tested red-first and tied to the carried JSON by a support test, reused slices 18-22's scratch content-copy route read-only, re-ran the canonical test/clippy/fmt logs scoped-local AFTER the e2e legs, and re-read every gate exit and PACKAGE sha before recording; slice 24 (adoption respawn after a provider-outage death) adopted the predecessor's gate/TDD/build on disk after re-verifying them from the logs, re-measured the gate against the current parent bytes (endergenic proceeds; injector still blocked(#c:chests-absent); blazing still blocked(#c:rods/blaze-absent)), re-ran the focused/full/selftest/control legs on the current parent bytes with per-leg parent shas logged, re-ran the canonical test/clippy/fmt logs scoped-local AFTER the legs naming the final sha, and re-read every gate exit and PACKAGE sha before recording; slice 25 recut 11cd443 -> 7ec3f5b with repin-port.sh (210 green forwarded at the new pin, no adaptations), kept the recipe spec as pure #[must_use] functions (powerlevel_recipe, powerlevel_recipe_crafts) tested red-first and tied to the carried JSON by a support test, re-pinned the two-mod harness (build-e2e-game.sh, receiver manifest template) to 7ec3f5b with the pin-built launcher override, re-proved DW on the recut bytes, forwarded every compile step first from the measured queue, and re-read every gate exit and PACKAGE sha before recording)
+Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review (slices 1–15; slice 15 read the artefact's data-copy path first, kept the payload/restore rule as two pure `#[must_use]` functions tested red-first with exact field names, fixed the pin's missing cell drop inside the one `block_drops` branch with registration-resolved item keys, and re-read every gate's `PACKAGE` sha; slice 14 kept the tier capacities/rates and the card-link rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]`, named the channel registry type instead of silencing `clippy::type_complexity`, and re-read the package sha in every gate log; slice 13 kept the two endergenic float rules in `runtime.rs` as pure functions tested red-first, carried the artefact's single-precision truncating casts with narrow `#[expect(…, reason = …)]`, moved the click to the single global owner so a stone is never placed, and re-read every gate's `PACKAGE` sha; slice 12 kept both infusion rules in `runtime.rs` as pure functions tested red-first, used `#[must_use]` with the artefact's float arithmetic as the source and narrow `#[expect(…, reason = …)]` for the two truncating casts, folded the carrier and its level into one semantic argument when clippy counted eight, and re-read every gate's `PACKAGE` sha; slice 11 kept the charge rule in `runtime.rs` as a pure `charge_step` tested red-first; slice 9 followed the vendored `rust-best-practices` checks `cargo fmt` / `clippy -D warnings` / `cargo test`, its `#[must_use]`/`expect`-with-reason habits, the "group the arguments into a semantic type" rule for the readout, and `set -euo pipefail` in the gate script; the 2026-12-12 licence-fix + recut slice touched no Rust (runtime byte-identical), wrote the package-content licence check test-first (red on the pre-fix tree and package, green on the tree and the built package), root-caused the two-mod SDK_BASE build failure before fixing the harness, and re-read every gate exit and PACKAGE sha before recording; slice 16 gated the route first from the jar (slot 2, 30,000 FE a tick, no card required, pool when linked), kept the charge and pool-drain rules as pure `#[must_use]` functions in `runtime.rs` tested red-first, reused slice 11's level-tick-post queue and item-energy carrier instead of a second mechanism, measured the 30,000-a-tick window frozen between two replies' own `t=` stamps, and re-read every gate exit and PACKAGE sha before recording; slice 17 gated the copy slot first from the jar (`onUpdateSlot(1)` writes `getNetworkId()` onto any inserted card; slot 1's definition carries no `.in()`/`.out()` call), kept the click routing as one pure `#[must_use]` function (`dim_card_route`) tested red-first, wrote the channel onto the clicked stack inside its insert transaction (never a chat command), measured the hopper pull-out and the collected card's component in game, root-caused the void-fall collection loss before fixing the harness, and re-read every gate exit and PACKAGE sha before recording; slice 18 gated the cell recipes first from the jar plus the parent package (machine_frame present, infused_diamond 0 hits), kept the recipe spec as pure `#[must_use]` functions (`dimcell_recipe`, `dimcell_recipe_crafts`) tested red-first and tied to the carried JSONs by support tests, proved the shipped parent .hmod refuses to register its item at this pin and built the scratch content copy instead (tree untouched), and re-read every gate exit and PACKAGE sha before recording; slice 19 gated the generator recipe first from the jar plus the parent package (machine_frame present, infused_enderpearl / #c:ender_pearls / #c:rods/blaze 0 hits), kept the recipe spec as pure #[must_use] functions (generator_recipe, generator_recipe_crafts) tested red-first and tied to the carried JSON by a support test, reused slice 18's scratch content-copy route with the shipped parent .hmod refused, and re-read every gate exit and PACKAGE sha before recording; slice 20 gated the monitor recipe first from the jar plus the CURRENT parent package on disk (machine_base present in 0.2.3, comparator/redstone/redstone_block vanilla item literals, #c:rods/blaze still 0 hits; parent recut to 0.2.4 mid-slice and each leg logged its parent sha), kept the recipe spec as pure #[must_use] functions (monitor_recipe, monitor_recipe_crafts) tested red-first and tied to the carried JSON by a support test, reused slices 18-19's scratch content-copy route read-only, re-ran the canonical test/clippy/fmt logs scoped-local AFTER the e2e legs, and ; slice 21 gated the ender monitor recipe first from the jar plus the CURRENT parent package on disk (machine_base present in 0.2.5 e1a4ffac, #c:ender_pearls tag file minecraft:ender_pearl present, #c:rods/blaze still 0 hits; parent stable on every leg), kept the recipe spec as pure #[must_use] functions (ender_monitor_recipe, ender_monitor_recipe_crafts) tested red-first and tied to the carried JSON by a support test, removed the stale #c:ender_pearls-absent blocker, reused slices 18-20's scratch content-copy route read-only, re-ran the canonical test/clippy/fmt logs scoped-local AFTER the e2e legs, and re-read every gate exit and PACKAGE sha before recording; slice 22 gated the advanced dimcell recipe first from the jar (R*R/*K*/R*R decoded: R redstone_block corners, * rftoolsbase:infused_diamond edge-mid, K rftoolspower:dimensionalcell centre) plus the CURRENT parent package on disk (infused_diamond present in 0.2.5 e1a4ffac, #c:rods/blaze still 0 hits; parent recut to 0.2.6 33db6a7d mid-slice and each leg logged its parent sha), kept the recipe spec as pure #[must_use] functions (dimcell_recipe, dimcell_recipe_crafts) tested red-first and tied to the carried JSON by a support test, removed the stale DIM_CELL_ADVANCED_BLOCKER, reused slices 18-21's scratch content-copy route read-only, re-ran the canonical test/clippy/fmt logs scoped-local AFTER the e2e legs, and re-read every gate exit and PACKAGE sha before recording; slice 23 gated the cell1 recipe first from the jar plus the CURRENT parent package on disk (rKr/KFK/rKr decoded: r redstone corners, K own rftoolspower:power_core1 edge-mid, F rftoolsbase:machine_frame centre; machine_frame present in 0.2.6 33db6a7d, own power_core1 present by horizon/item declaration and AC, #c:rods/blaze still 0 hits; parent recut within 0.2.6 to 28fbc835 mid-slice and each leg logged its parent sha, DV crafted on both), kept the recipe spec as pure #[must_use] functions (cell1_recipe, cell1_recipe_crafts) tested red-first and tied to the carried JSON by a support test, reused slices 18-22's scratch content-copy route read-only, re-ran the canonical test/clippy/fmt logs scoped-local AFTER the e2e legs, and re-read every gate exit and PACKAGE sha before recording; slice 24 (adoption respawn after a provider-outage death) adopted the predecessor's gate/TDD/build on disk after re-verifying them from the logs, re-measured the gate against the current parent bytes (endergenic proceeds; injector still blocked(#c:chests-absent); blazing still blocked(#c:rods/blaze-absent)), re-ran the focused/full/selftest/control legs on the current parent bytes with per-leg parent shas logged, re-ran the canonical test/clippy/fmt logs scoped-local AFTER the legs naming the final sha, and re-read every gate exit and PACKAGE sha before recording; slice 25 recut 11cd443 -> 7ec3f5b with repin-port.sh (210 green forwarded at the new pin, no adaptations), kept the recipe spec as pure #[must_use] functions (powerlevel_recipe, powerlevel_recipe_crafts) tested red-first and tied to the carried JSON by a support test, re-pinned the two-mod harness (build-e2e-game.sh, receiver manifest template) to 7ec3f5b with the pin-built launcher override, re-proved DW on the recut bytes, forwarded every compile step first from the measured queue, and re-read every gate exit and PACKAGE sha before recording; slice 26 touched no Rust (audit close: fresh per-part census of the injector + three blazing recipes on the current parent package/tree and both prepared roots, all four blocked on absent tags with citations, package re-measured byte-identical and re-proved by a fresh forwarded 213-test run and verify-package 1/1; slice 27 kept the recipe spec as pure #[must_use] functions (powercore2_recipe, powercore2_recipe_crafts) tested red-first (including a corrected-counts red from the jar pattern) and tied to the carried JSON by a support test, carried the power_core2 item mirroring power_core1 (horizon/item declaration, client def, model, jar texture byte-identical, lang, creative tab, advancement), and re-read every gate exit and PACKAGE sha before recording)
 
 ## Verification (slice 15 run — every compile gate forwarded to `AdLf-PC`)
 
@@ -3877,32 +4086,33 @@ artifact (141,168 B, `26485b9a…`, 105 entries) is the slice-6 record; the 0.1.
 
 ## Next slice
 
-- **Family:** re-gate the four remaining blocked recipes per part on the
-  CURRENT parent package bytes first, in the same two-package harness: the
-  pearl injector (`" C "/"rFr"/" H "`, `#c:chests` top-centre, centre
-  `rftoolsbase:machine_frame`) and the three blazing recipes
-  (`blazing_generator` `"XYX"/"RFR"/"XYX"`, `blazing_agitator`
-  `"XXX"/"GFG"/"iii"`, `blazing_infuser` `"iXi"/"sFs"/"iXi"`, each naming
-  `#c:rods/blaze` plus parent frame/base/shard and iron/glass tags). At the
-  slice-25 rechecks both tags were absent from the current parent package
-  (0 entries / 0 hits, parent then 0.2.9–0.2.14) — re-measure at the gate;
-  any recipe whose parts are all present proceeds, the rest stay
-  `blocked(<symbol>)` per part with pinned constants.
-- **Gap line it comes from:** the endergenic coverage row "the two recipes"
-  (injector half: `blocked(#c:chests-absent)`) and the blazing coverage
-  rows (`blocked(#c:rods/blaze-absent)`, BE/BN/BS prove the patterns craft
-  nothing in the single-package game), and slice 25's remaining queue.
-- **Why it fits the tier:** no new machine family — the recipes, blocks and
-  items already exist; only crafting assertions in the existing harness
-  change. GUIs, renderers and the 5-second HUD window (gaps 4/5/6/10/11)
-  are `client` and stay out of tier.
-- **In-game assertion that would prove it:** for each unblocked recipe, in
-  the two-package game craft its result x1 from its carried pattern and
-  assert the result id parses parked in the inventory with every ingredient
-  at exactly 0 left (exact counts given first, parent items included); the
-  existing single-package stone pattern (AK for the injector, BE/BN/BS for
-  blazing) is the parsed empty differential in the same full run; a
-  `SELFTEST=<recipe>` leg inverts the result id, names the observed id, and
-  exits 1. Any part the current parent package does not register in game
-  stays `blocked(parent-symbol: part)` with pinned constants and the
-  current package kept green.
+- **Family:** gate then carry `cell2`'s recipe — its jar form is the
+  `mcjtylib:copy_components` wrapper around the shaped
+  `"rKr"/"KPK"/"rKr"` (`K` = own `power_core2`, carried in slice 27;
+  `P` = own `cell1`; `r` = redstone), which copies the centre cell's
+  components onto the result. Gate FIRST on the pin's crafting surfaces:
+  whether a shaped recipe can declare component-copying from a named
+  ingredient at `7ec3f5b` (grep `surface.json`/SDK api-source for
+  copy-components crafting support and cite it); if no such surface
+  exists, `cell2` stays not carried with the precise
+  `blocked(<symbol>)` and only the gate log lands. The injector/blazing
+  re-gate repeats only when a loaded package defines
+  `#c:chests`/`#c:rods/blaze`.
+- **Gap line it comes from:** the powercell coverage row "`cell2`'s recipe
+  — not ported: the `copy_components` wrapper is not carried (slice 27
+  carried `power_core2` itself, removing the shard half of the old
+  blocker; the wrapper surface is its own gate)".
+- **Why it fits the tier:** data carry + one crafting assertion if the
+  surface exists; no new machine family. If the surface is absent this
+  is an audit-close slice like slice 26, keeping the current package
+  green byte-identical.
+- **In-game assertion that would prove it (if gated):** in the
+  two-package game, seed a `cell1` item with a known stored energy
+  (`minecraft:block_entity_data` energy, the slice-3 carrier), craft
+  `cell2` from `"rKr"/"KPK"/"rKr"` with that item in the centre, and
+  assert the result id parses `rftoolspower:cell2` x1 parked, every
+  ingredient at exactly 0 left (4 power cores, 2 redstone, 1 centre
+  cell), and the result's block-entity energy component equals the
+  centre cell's seeded value; a stone in the centre is the parsed empty
+  differential; a `SELFTEST=cell2-recipe` leg inverts the result id,
+  names the observed id, and exits 1.

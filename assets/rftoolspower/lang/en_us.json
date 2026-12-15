@@ -17,6 +17,7 @@
   "block.rftoolspower.power_monitor": "Power Monitor",
   "item.rftoolspower.blazing_rod": "Blazing Rod",
   "item.rftoolspower.power_core1": "Power Core (Low)",
+  "item.rftoolspower.power_core2": "Power Core (Medium)",
   "item.rftoolspower.power_core3": "Power Core (High)",
   "item.rftoolspower.powercell_card": "Powercell Card",
   "itemGroup.rftoolspower": "RFTools Power",

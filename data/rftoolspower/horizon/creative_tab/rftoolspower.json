@@ -20,6 +20,7 @@
     "rftoolspower:powercell_card",
     "rftoolspower:blazing_rod",
     "rftoolspower:power_core1",
+    "rftoolspower:power_core2",
     "rftoolspower:power_core3"
   ],
   "title": "itemGroup.rftoolspower"

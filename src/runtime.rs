@@ -2631,6 +2631,48 @@ pub fn powerlevel_recipe_crafts(centre_item: &str) -> bool {
     centre_item == POWERLEVEL_PARENT_BASE
 }
 
+/// The parent item in the power core 2 recipe's four corner cells (jar
+/// `data/rftoolspower/recipe/power_core2.json`: the `s` cells;
+/// `rftoolsbase:dimensionalshard`).
+pub const POWERCORE2_SHARD: &str = "rftoolsbase:dimensionalshard";
+
+/// The carried power core 2 recipe: its result and the exact ingredient
+/// counts its shaped pattern consumes (jar
+/// `data/rftoolspower/recipe/power_core2.json`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PowerCore2Recipe {
+    /// The result item id (`result.id`).
+    pub result_id: &'static str,
+    /// How many cells one craft makes (`result.count`, 1 in the jar).
+    pub result_count: u32,
+    /// `(item, count)` consumed per craft, aggregated per ingredient.
+    pub ingredients: &'static [(&'static str, u32)],
+}
+
+/// The power core 2 recipe, cornered on [`POWERCORE2_SHARD`].
+#[must_use]
+pub fn powercore2_recipe() -> PowerCore2Recipe {
+    PowerCore2Recipe {
+        result_id: "rftoolspower:power_core2",
+        result_count: 1,
+        // "ses"/"rRr"/"srs" in the jar's recipe.
+        ingredients: &[
+            (POWERCORE2_SHARD, 4),
+            ("minecraft:emerald", 1),
+            ("minecraft:redstone", 3),
+            ("minecraft:redstone_block", 1),
+        ],
+    }
+}
+
+/// Whether `corner_item` in the pattern's corner cells completes the
+/// power core 2 recipe: the corners are the parent shard, so any other
+/// item (the diamond differential) crafts nothing.
+#[must_use]
+pub fn powercore2_recipe_crafts(corner_item: &str) -> bool {
+    corner_item == POWERCORE2_SHARD
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5321,6 +5363,42 @@ mod tests {
         assert!(
             !powerlevel_recipe_crafts("minecraft:glass_pane"),
             "a glass pane in the centre is not the base: nothing crafts"
+        );
+    }
+
+    // Slice 27 — the power core 2 recipe in a two-package game (jar
+    // `data/rftoolspower/recipe/power_core2.json` at 259ebd61…).
+
+    #[test]
+    fn the_powercore2_recipe_corners_on_the_parent_shard() {
+        let recipe = powercore2_recipe();
+        assert_eq!(recipe.result_id, "rftoolspower:power_core2");
+        assert_eq!(recipe.result_count, 1, "one power core 2 per craft");
+        assert_eq!(
+            recipe.ingredients,
+            [
+                (POWERCORE2_SHARD, 4),
+                ("minecraft:emerald", 1),
+                ("minecraft:redstone", 3),
+                ("minecraft:redstone_block", 1),
+            ],
+            "\"ses\"/\"rRr\"/\"srs\": 4 parent dimensional shards (corners), 1 emerald (top-mid), 3 redstone (mid + bottom-mid), 1 redstone block centre"
+        );
+    }
+
+    #[test]
+    fn a_diamond_corner_crafts_no_powercore2() {
+        assert!(
+            powercore2_recipe_crafts(POWERCORE2_SHARD),
+            "the power core 2 crafts with the parent shard in the corners"
+        );
+        assert!(
+            !powercore2_recipe_crafts("minecraft:diamond"),
+            "a diamond corner is the differential: nothing crafts"
+        );
+        assert!(
+            !powercore2_recipe_crafts("minecraft:emerald"),
+            "an emerald corner is not the shard: nothing crafts"
         );
     }
 }
