@@ -33,7 +33,7 @@ case "$step" in
         cargo horizon-mod check "$PACKAGE"
         ;;
     fits)
-        cargo horizon-mod fits "$PACKAGE" --build 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be
+        cargo horizon-mod fits "$PACKAGE" --build 7ec3f5b46c2cd06bff377e8080bffef3e7edff19
         ;;
     build)
         rm -f Cargo.lock

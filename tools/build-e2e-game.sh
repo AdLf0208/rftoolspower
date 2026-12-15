@@ -13,14 +13,16 @@ set -Eeuo pipefail
 CLONE=$(cd "$(dirname "$0")/../../.." && pwd)
 ROOT=$CLONE/ports
 PORT=$ROOT/rftoolspower
-PIN=11cd443
+PIN=7ec3f5b
 # The launcher's built-in SDK base is GitHub releases, where sdk-11cd443 answers
 # 404 (missing runtime asset). launcher-game.sh reads the campaign's signed local
 # channel instead; mirror that here or native-build refuses the mod tools.
-export HORIZON_SDK_BASE=${HORIZON_SDK_BASE:-$ROOT/_shared/sdk/11cd443/channel}
+export HORIZON_SDK_BASE=${HORIZON_SDK_BASE:-$ROOT/_shared/sdk/7ec3f5b/channel}
 E2E_ROOT=${HORIZON_E2E_ROOT:-$HOME/.cache/horizon-e2e}
-LAUNCHER_VERSION=0.2.92
-LAUNCHER=$ROOT/_shared/bin/launcher-$LAUNCHER_VERSION/horizon-launcher
+LAUNCHER_VERSION=0.2.109
+# Release 0.2.109 refuses the new SDK `calls` asset (exit 10); proof legs use the
+# pin-built launcher via HORIZON_LAUNCHER_OVERRIDE (see launcher-game.sh).
+LAUNCHER=${HORIZON_LAUNCHER_OVERRIDE:-$ROOT/_shared/bin/launcher-$LAUNCHER_VERSION/horizon-launcher}
 DATA=$E2E_ROOT/root/data
 CONFIG=$E2E_ROOT/root/config
 HOME_DIR=$E2E_ROOT/root/home

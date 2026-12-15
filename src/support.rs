@@ -7972,6 +7972,29 @@ mod tests {
         }
     }
 
+    // Slice 25 — likewise for the power level recipe.
+    #[test]
+    fn the_carried_powerlevel_recipe_matches_the_runtime_spec() {
+        let json = include_str!("../data/rftoolspower/recipe/power_level.json");
+        let recipe = crate::runtime::powerlevel_recipe();
+        assert!(
+            json.contains(recipe.result_id),
+            "the result id in the carried recipe: {json}"
+        );
+        for (item, _) in recipe.ingredients {
+            assert!(
+                json.contains(item),
+                "{item} must be an ingredient of the carried recipe: {json}"
+            );
+        }
+        for row in [" P ", "rAr", " R "] {
+            assert!(
+                json.contains(row),
+                "pattern row {row} in the carried recipe"
+            );
+        }
+    }
+
     #[test]
     fn the_carried_normal_cell_recipe_matches_the_runtime_spec() {
         let json = include_str!("../data/rftoolspower/recipe/dimensionalcell.json");

@@ -2585,6 +2585,52 @@ pub fn endergenic_recipe_crafts(centre_item: &str) -> bool {
     centre_item == ENDERGENIC_PARENT_FRAME
 }
 
+/// The parent item at the centre of the power level recipe (jar
+/// `data/rftoolspower/recipe/power_level.json`: the `rAr` row, `A` =
+/// `rftoolsbase:machine_base`).
+pub const POWERLEVEL_PARENT_BASE: &str = "rftoolsbase:machine_base";
+
+/// The glass-pane tag in the power level recipe's top-centre cell (jar `P`
+/// cell; the parent package ships `data/c/tags/item/glass_panes.json`).
+pub const POWERLEVEL_GLASS_TAG: &str = "#c:glass_panes";
+
+/// The carried power level recipe: its result and the exact ingredient
+/// counts its shaped pattern consumes (jar
+/// `data/rftoolspower/recipe/power_level.json`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PowerLevelRecipe {
+    /// The result item id (`result.id`).
+    pub result_id: &'static str,
+    /// How many cells one craft makes (`result.count`, 1 in the jar).
+    pub result_count: u32,
+    /// `(item, count)` consumed per craft, aggregated per ingredient.
+    pub ingredients: &'static [(&'static str, u32)],
+}
+
+/// The power level recipe, centred on [`POWERLEVEL_PARENT_BASE`].
+#[must_use]
+pub fn powerlevel_recipe() -> PowerLevelRecipe {
+    PowerLevelRecipe {
+        result_id: "rftoolspower:power_level",
+        result_count: 1,
+        // " P "/"rAr"/" R " in the jar's recipe.
+        ingredients: &[
+            (POWERLEVEL_GLASS_TAG, 1),
+            ("minecraft:redstone", 2),
+            (POWERLEVEL_PARENT_BASE, 1),
+            ("minecraft:redstone_block", 1),
+        ],
+    }
+}
+
+/// Whether `centre_item` in the pattern's centre cell completes the power
+/// level recipe: it centres on [`POWERLEVEL_PARENT_BASE`], so any other
+/// item (the stone differential of phase AW) crafts nothing.
+#[must_use]
+pub fn powerlevel_recipe_crafts(centre_item: &str) -> bool {
+    centre_item == POWERLEVEL_PARENT_BASE
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5238,6 +5284,43 @@ mod tests {
         assert!(
             !endergenic_recipe_crafts(ENDERGENIC_INFUSED_PEARL),
             "an infused pearl in the centre is not the frame: nothing crafts"
+        );
+    }
+
+    // Slice 25 — the power level recipe in a two-package game (jar
+    // `data/rftoolspower/recipe/power_level.json` at 259ebd61…).
+
+    #[test]
+    fn the_powerlevel_recipe_centres_on_the_parent_base_with_glass_panes() {
+        let recipe = powerlevel_recipe();
+        assert_eq!(recipe.result_id, "rftoolspower:power_level");
+        assert_eq!(recipe.result_count, 1, "one power level per craft");
+        assert_eq!(
+            recipe.ingredients,
+            [
+                (POWERLEVEL_GLASS_TAG, 1),
+                ("minecraft:redstone", 2),
+                (POWERLEVEL_PARENT_BASE, 1),
+                ("minecraft:redstone_block", 1),
+            ],
+            "\" P \"/\"rAr\"/\" R \": 1 glass pane (tag), 2 redstone, 1 parent machine base centre, 1 redstone block"
+        );
+        assert_eq!(POWERLEVEL_GLASS_TAG, "#c:glass_panes");
+    }
+
+    #[test]
+    fn a_stone_centre_crafts_no_powerlevel() {
+        assert!(
+            powerlevel_recipe_crafts(POWERLEVEL_PARENT_BASE),
+            "the power level crafts with the parent base in the centre"
+        );
+        assert!(
+            !powerlevel_recipe_crafts("minecraft:stone"),
+            "a stone centre is phase AW's differential: nothing crafts"
+        );
+        assert!(
+            !powerlevel_recipe_crafts("minecraft:glass_pane"),
+            "a glass pane in the centre is not the base: nothing crafts"
         );
     }
 }
