@@ -762,6 +762,31 @@ pub(crate) fn tick_generator(
     let before = read_generator(saved);
     let mut state = before.clone();
     let mut changed = false;
+    // A fuel payload carried from the broken item (slice 31, Gaps item 8):
+    // restore it into the empty fuel slot once, then clear the keys so a
+    // doctored payload cannot resurrect fuel after the slot empties again.
+    if items.get(FUEL_SLOT).is_some_and(|slot| slot.is_none()) {
+        let carried_fuel = match saved.get(KEY_FUEL_ID) {
+            Some(Tag::String(id)) => {
+                let id = id.to_string_lossy();
+                crate::runtime::fuel_restored(&id, int(saved, KEY_FUEL_COUNT))
+                    .map(|(item, count)| (item.to_string(), count))
+            }
+            _ => None,
+        };
+        if let Some((id, count)) = carried_fuel
+            && let Ok(identifier) = Identifier::parse(&id)
+            && let Some(key) = host.item_key(&identifier)
+            && let Some(stack) = ItemStack::new(key, count)
+        {
+            items[FUEL_SLOT] = Some(stack);
+            changed = true;
+        }
+        if let Tag::Compound(nbt) = saved {
+            nbt.remove(&KEY_FUEL_ID.into());
+            nbt.remove(&KEY_FUEL_COUNT.into());
+        }
+    }
     // The infusion level is read from the carrier's own component every tick, as upstream reads
     // `DefaultInfusable` from its `ITEM_INFUSABLE` component, and saved under McJtyLib's own key.
     let infused = items
@@ -785,6 +810,40 @@ pub(crate) fn tick_generator(
     changed |= state != before || infused_before != infused;
     write_generator(saved, &state);
     set_int(saved, KEY_INFUSABLE_SAVED, infused);
+    // Mirror the fuel slot beside the store every tick (slice 31, the
+    // infusable key's pattern): the saved compound is what a break
+    // carries, so the slot's contents ride on the dropped item and the
+    // restore above reads them back on placement. An empty slot clears
+    // the keys, so a spent fuel never resurrects.
+    let mirrored_fuel = items
+        .get(FUEL_SLOT)
+        .and_then(Option::as_ref)
+        .and_then(|stack| {
+            let id = item_id(&*host, stack);
+            crate::runtime::fuel_payload(&id, stack.count())
+                .map(|(item, count)| (item.to_string(), count))
+        });
+    let fuel_before = match saved.get(KEY_FUEL_ID) {
+        Some(Tag::String(id)) => {
+            let id = id.to_string_lossy();
+            crate::runtime::fuel_restored(&id, int(saved, KEY_FUEL_COUNT))
+                .map(|(item, count)| (item.to_string(), count))
+        }
+        _ => None,
+    };
+    changed |= mirrored_fuel.clone() != fuel_before;
+    if let Tag::Compound(nbt) = saved {
+        match mirrored_fuel {
+            Some((id, count)) => {
+                nbt.insert(KEY_FUEL_ID.into(), Tag::String(id.as_str().into()));
+                nbt.insert(KEY_FUEL_COUNT.into(), Tag::Int(count as i32));
+            }
+            None => {
+                nbt.remove(&KEY_FUEL_ID.into());
+                nbt.remove(&KEY_FUEL_COUNT.into());
+            }
+        }
+    }
     if level.is_some() {
         mirror_lit(host, pos, state.lit());
     }
@@ -2199,6 +2258,23 @@ pub(crate) fn cell_result_patch(centre_patch: &Compound, type_id: &str) -> Compo
     patch
 }
 
+/// The fuel keys a broken generator's payload carries beside its store
+/// (slice 31, Gaps item 8): the fuel slot's contents, when it held any.
+const KEY_FUEL_ID: &str = "fuel_id";
+const KEY_FUEL_COUNT: &str = "fuel_count";
+
+/// The patch a broken generator's drop carries: its saved compound (the
+/// store) plus, when the fuel slot held fuel, the fuel payload keys —
+/// tagged with the generator's block entity type, as every carrier here.
+pub(crate) fn generator_drop_patch(saved: &Compound, fuel: Option<(&str, u32)>) -> Compound {
+    let mut payload = saved.clone();
+    if let Some((id, count)) = fuel {
+        payload.insert(KEY_FUEL_ID.into(), Tag::String(id.into()));
+        payload.insert(KEY_FUEL_COUNT.into(), Tag::Int(count as i32));
+    }
+    entity_data_patch(&payload, GENERATOR_TYPE_ID)
+}
+
 /// The saved block-entity type a broken cell's item names, by tier (`PowerCellModule`'s per-tier
 /// block entity registration, which the vanilla `block_entity_data` carrier must match).
 fn cell_type_id(tier: Tier) -> &'static str {
@@ -2267,10 +2343,30 @@ pub(crate) fn on_block_drops(level: &dyn LevelHost, event: &mut BlockDropsEvent<
         }
         patch
     } else if block == GENERATOR {
-        if !crate::runtime::carried(&read_generator(&Tag::Compound(saved.clone()))) {
+        // The fuel slot rides too (slice 31, Gaps item 8): the tick mirrors
+        // slot 0's id+count into the saved compound, so it is already here
+        // beside the store. An idle generator with no fuel still drops
+        // plain, as before.
+        let fuel = match Tag::Compound(saved.clone()).get(KEY_FUEL_ID) {
+            Some(Tag::String(id)) => {
+                let id = id.to_string_lossy();
+                crate::runtime::fuel_restored(
+                    &id,
+                    int(&Tag::Compound(saved.clone()), KEY_FUEL_COUNT),
+                )
+                .map(|(item, count)| (item.to_string(), count))
+            }
+            _ => None,
+        };
+        if !crate::runtime::carried(&read_generator(&Tag::Compound(saved.clone())))
+            && fuel.is_none()
+        {
             return Flow::Continue;
         }
-        entity_data_patch(&saved, GENERATOR_TYPE_ID)
+        generator_drop_patch(
+            &saved,
+            fuel.as_ref().map(|(item, count)| (item.as_str(), *count)),
+        )
     } else if block == MONITOR {
         // An unconfigured monitor has nothing worth carrying; a configured band does.
         let state = read_monitor(&Tag::Compound(saved.clone()));
@@ -7224,6 +7320,44 @@ mod tests {
         let plain = Tag::Compound(cell_result_patch(&Compound::new(), CELL3_TYPE_ID));
         assert_eq!(plain.get(BLOCK_ENTITY_DATA), None);
         assert_eq!(crate::runtime::cell3_copied_energy(None), None);
+    }
+
+    #[test]
+    fn a_broken_generators_fuel_rides_beside_its_store() {
+        let mut saved = Compound::new();
+        saved.insert(KEY_ENERGY.into(), Tag::Int(3_000));
+        saved.insert(KEY_BURN.into(), Tag::Int(0));
+        saved.insert(KEY_BURN_MAX.into(), Tag::Int(0));
+        // Fuelled: the patch carries store + fuel id/count, retagged.
+        let patch = Tag::Compound(generator_drop_patch(
+            &saved,
+            crate::runtime::fuel_payload("minecraft:coal", 3),
+        ));
+        let Some(Tag::Compound(data)) = patch.get(BLOCK_ENTITY_DATA) else {
+            panic!("the patch names the vanilla component");
+        };
+        let data = Tag::Compound(data.clone());
+        assert_eq!(data.get("id"), Some(&Tag::String(GENERATOR_TYPE_ID.into())));
+        assert_eq!(int(&data, KEY_ENERGY), 3_000, "the store rides too");
+        assert_eq!(
+            data.get(KEY_FUEL_ID),
+            Some(&Tag::String("minecraft:coal".into())),
+            "the fuel item id rides beside the store"
+        );
+        assert_eq!(int(&data, KEY_FUEL_COUNT), 3, "the fuel count rides exact");
+        // Empty slot: no fuel keys at all (the differential).
+        let plain = Tag::Compound(generator_drop_patch(
+            &saved,
+            crate::runtime::fuel_payload("minecraft:coal", 0),
+        ));
+        let Some(Tag::Compound(plain_data)) = plain.get(BLOCK_ENTITY_DATA) else {
+            panic!("the patch names the vanilla component");
+        };
+        assert_eq!(
+            Tag::Compound(plain_data.clone()).get(KEY_FUEL_ID),
+            None,
+            "an empty fuel slot carries no fuel keys"
+        );
     }
 
     #[test]

@@ -270,6 +270,23 @@ pub fn clamp_energy(energy: i32) -> i32 {
     energy.clamp(0, CAPACITY)
 }
 
+/// The fuel-slot contents a broken generator's item carries beside its
+/// store (slice 31, Gaps item 8): the slot's item id and count, encoded
+/// only for a real fuel in a nonempty stack of at most one slotful (64).
+#[must_use]
+pub fn fuel_payload(item: &str, count: u32) -> Option<(&str, u32)> {
+    (Fuel::of(item).is_some() && (1..=64).contains(&count)).then_some((item, count))
+}
+
+/// The fuel a placed generator restores into its empty fuel slot from the
+/// payload its item carried: a real fuel with a positive count, clamped
+/// to one slotful; anything else (absent, zero, doctored) restores nothing.
+#[must_use]
+pub fn fuel_restored(item: &str, count: i32) -> Option<(&str, u32)> {
+    let count = u32::try_from(count).ok()?;
+    fuel_payload(item, count.min(64))
+}
+
 /// The generator a saved compound describes, with a doctored value clamped the way upstream's
 /// `GenericEnergyStorage.load` and the burn counter's own range do.
 #[must_use]
@@ -2789,6 +2806,56 @@ mod tests {
         }
         assert_eq!(made, 324_000, "5,400 ticks x 60 FE");
         assert_eq!(generator.energy, 324_000);
+    }
+
+    // Slice 31 — the fuel-slot payload a broken generator carries (Gaps 8).
+
+    #[test]
+    fn a_fuelled_slot_rides_on_the_broken_item() {
+        assert_eq!(
+            fuel_payload("minecraft:coal", 3),
+            Some(("minecraft:coal", 3)),
+            "a coal stack in the fuel slot rides beside the store"
+        );
+        assert_eq!(
+            fuel_payload("minecraft:coal_block", 1),
+            Some(("minecraft:coal_block", 1))
+        );
+        assert_eq!(
+            fuel_payload("minecraft:coal", 0),
+            None,
+            "empty carries nothing"
+        );
+        assert_eq!(
+            fuel_payload("minecraft:stone", 5),
+            None,
+            "a non-fuel never encodes (the slot only ever holds fuel)"
+        );
+        assert_eq!(
+            fuel_payload("minecraft:coal", 65),
+            None,
+            "more than one slotful cannot have been in the slot"
+        );
+    }
+
+    #[test]
+    fn a_restored_fuel_payload_clamps_to_the_slot() {
+        assert_eq!(
+            fuel_restored("minecraft:charcoal", 2),
+            Some(("minecraft:charcoal", 2))
+        );
+        assert_eq!(
+            fuel_restored("minecraft:coal", 999),
+            Some(("minecraft:coal", 64)),
+            "a doctored count clamps to one slotful"
+        );
+        assert_eq!(fuel_restored("minecraft:coal", 0), None);
+        assert_eq!(fuel_restored("minecraft:coal", -3), None);
+        assert_eq!(
+            fuel_restored("minecraft:diamond", 4),
+            None,
+            "a non-fuel payload restores nothing into the fuel slot"
+        );
     }
 
     #[test]

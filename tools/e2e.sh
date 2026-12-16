@@ -253,6 +253,8 @@
 # the seeded 12345 copied) and exits 1; CELL2RECIPE_ONLY=1 runs DZ alone;
 # SELFTEST=cell3-recipe inverts EA (it asserts a copied energy of 424242 where
 # the seeded 23456 copied) and exits 1; CELL3RECIPE_ONLY=1 runs EA alone;
+# SELFTEST=fuel-payload inverts FB (it asserts a carried fuel_count of 7 where
+# the slot held 1 coal) and exits 1; FUELPAYLOAD_ONLY=1 runs FB alone;
 # SELFTEST=enderfactor inverts CC/CD (the un-infused 200 gain / 500 hold on an infused generator)
 # and exits 1. CC checks the carrier gate first: a typed component in the endergenic's own slot.
 # CONTROL=1 runs phase A on the Nightly WITHOUT this package (CONTROL_GAME, exported by
@@ -404,6 +406,13 @@ fi
 SELFTEST_CELL3RECIPE=0
 if [ "$SELFTEST" = cell3-recipe ]; then
     SELFTEST_CELL3RECIPE=1
+    SELFTEST=0
+fi
+# `SELFTEST=fuel-payload` inverts FB: it asserts a carried fuel_count of 7
+# where the slot held 1 coal, and exits 1.
+SELFTEST_FUELPAYLOAD=0
+if [ "$SELFTEST" = fuel-payload ]; then
+    SELFTEST_FUELPAYLOAD=1
     SELFTEST=0
 fi
 CONTROL=${CONTROL:-0}
@@ -4418,6 +4427,8 @@ echo "  with a stone (or diamond) where the parent's machine frame / infused dia
     cell2_recipe_phases
     # Slice 29: likewise self-contained so SELFTEST=cell3-recipe can run it alone.
     cell3_recipe_phases
+    # Slice 31: likewise self-contained so SELFTEST=fuel-payload can run it alone.
+    fuel_payload_phases
 }
 
 # --- the dimensional cell's own item payload (slice 15) --------------------------------------
@@ -5939,7 +5950,106 @@ ctl command "gamemode creative" >/dev/null
 ctl wait 4 >/dev/null
 }
 
-if [ "${CELL3RECIPE_ONLY:-0}" = 1 ]; then
+# Slice 31: the fuel slot rides on a broken generator's item (Gaps item 8).
+# A burning generator takes a second coal into its slot (the tick loads
+# fuel only when idle), the store is seeded exact, and a survival break
+# must carry fuel_id + fuel_count beside the store on the dropped item;
+# placing that item restores slot and store. An empty-slot break carries
+# no fuel keys (the differential).
+fuel_payload_phases() {
+echo "== FB: a broken fuelled generator carries its fuel slot =="
+ctl command "gamemode creative" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $SX.5 101 446.5" >/dev/null
+ctl wait 30 >/dev/null
+for attempt in 1 2 3; do
+    ctl command "execute in minecraft:the_end run fill $((SX - 4)) 100 440 $((SX + 8)) 100 452 minecraft:stone" >/dev/null
+    ctl wait 6 >/dev/null
+    [ "$(block_name "$SX" 100 446)" = minecraft:stone ] && break
+    ctl wait 40 >/dev/null
+done
+[ "$(block_name "$SX" 100 446)" = minecraft:stone ] || fail "no floor under the fuel-payload arena"
+ctl command "execute in minecraft:the_end run fill $((SX - 4)) 101 440 $((SX + 8)) 108 452 minecraft:air" >/dev/null
+ctl wait 8 >/dev/null
+ctl command "give @s $BLOCK 1" >/dev/null
+ctl wait 6 >/dev/null
+place_kept "$SX" 101 446
+info "$SX" 101 446
+expect_energy 0
+expect_fuel empty 0
+# First coal starts the burn and empties the slot; the second coal then
+# sits in the slot unloaded while burning (the tick loads only when idle).
+click_with "$SX" 101 446 "$COAL" 1
+info "$SX" 101 446
+[ "$BURN" -gt 0 ] || fail "the generator is not burning after the first coal"
+expect_fuel empty 0
+click_with "$SX" 101 446 "$COAL" 1
+info "$SX" 101 446
+expect_fuel "$COAL" 1
+ctl command "execute in minecraft:the_end run data merge block $SX 101 446 {energy:3000}" >/dev/null
+ctl wait 2 >/dev/null
+ctl command "gamemode survival" >/dev/null
+ctl wait 6 >/dev/null
+break_block "$SX" 101 446 minecraft:iron_pickaxe
+pick_up "$SX" 101 446
+FUEL_LINE=$(held_item_line)
+[ -n "$FUEL_LINE" ] || fail "no /data get reply for the picked-up generator: $(ctl messages 8 | jq -c '.chat')"
+echo "  $FUEL_LINE" >&2
+FUEL_COUNT=$(printf '%s' "$FUEL_LINE" | grep -o 'fuel_count: *[0-9]*' | head -1 | tr -d ' ' | cut -d: -f2)
+echo "  dropped item carries fuel_count=${FUEL_COUNT:-absent}"
+if [ "$SELFTEST_FUELPAYLOAD" = 1 ]; then
+    echo "(selftest: asserting a carried fuel_count of 7 where the slot held 1)"
+    [ "$FUEL_COUNT" = 7 ] \
+        || fail "selftest: the broken generator carries fuel_count ${FUEL_COUNT:-absent} (artefact: minecraft:coal x1 beside the store), so asserting 7 fails — the assertion is alive"
+fi
+case "$FUEL_LINE" in
+    *'fuel_id: "minecraft:coal"'*'fuel_count: 1'*) : ;;
+    *) fail "the dropped generator does not carry fuel_id minecraft:coal x1 beside its store: $FUEL_LINE" ;;
+esac
+FUEL_DROP=$(python3 "$PORT/tools/parse_drop.py" "$FUEL_LINE" 3000 rftoolspower:coalgenerator_block_entity) || true
+eval "$FUEL_DROP"
+[ "${carried:-0}" -ge 3000 ] || fail "the dropped generator does not carry its seeded store (parsed carried=${carried:-none}): $FUEL_LINE"
+echo "  the dropped item carries fuel minecraft:coal x1 beside $carried FE"
+# Placing the dropped item back restores slot and store.
+place_kept "$SX" 101 446
+info "$SX" 101 446
+expect_fuel "$COAL" 1
+[ "$ENERGY" -ge 3000 ] || fail "the placed-back generator holds $ENERGY FE, expected at least the carried 3000"
+echo "  placed back: fuel restored (coal x1 in slot), store at $ENERGY FE"
+# Differential: an empty fuel slot carries no fuel keys at all.
+ctl command "gamemode creative" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl wait 4 >/dev/null
+ctl command "execute in minecraft:the_end run setblock $SX 101 446 minecraft:air" >/dev/null
+ctl wait 4 >/dev/null
+ctl command "give @s $BLOCK 1" >/dev/null
+ctl wait 6 >/dev/null
+place_kept "$SX" 101 446
+ctl command "execute in minecraft:the_end run data merge block $SX 101 446 {energy:3000}" >/dev/null
+ctl wait 4 >/dev/null
+info "$SX" 101 446
+expect_fuel empty 0
+ctl command "gamemode survival" >/dev/null
+ctl wait 6 >/dev/null
+break_block "$SX" 101 446 minecraft:iron_pickaxe
+pick_up "$SX" 101 446
+PLAIN_LINE=$(held_item_line)
+[ -n "$PLAIN_LINE" ] || fail "no /data get reply for the plain picked-up generator: $(ctl messages 8 | jq -c '.chat')"
+echo "  $PLAIN_LINE" >&2
+case "$PLAIN_LINE" in
+    *fuel_id*) fail "the empty-slot generator carries a fuel payload it must not: $PLAIN_LINE" ;;
+esac
+echo "  the empty-slot generator carries no fuel keys (distinct differential)"
+ctl command "gamemode creative" >/dev/null
+ctl wait 4 >/dev/null
+}
+
+if [ "${FUELPAYLOAD_ONLY:-0}" = 1 ]; then
+    fuel_payload_phases
+elif [ "$SELFTEST_FUELPAYLOAD" = 1 ]; then
+    fuel_payload_phases
+    fail "selftest: the fuel-payload inversion did not fail"
+elif [ "${CELL3RECIPE_ONLY:-0}" = 1 ]; then
     cell3_recipe_phases
 elif [ "$SELFTEST_CELL3RECIPE" = 1 ]; then
     cell3_recipe_phases
@@ -6023,4 +6133,4 @@ else
     dimensionalcell_phases
 fi
 
-echo "PASS: the endergenic generator's infusion carrier was accepted in its own slot (infused=256 factor=1.000), a mode-1 pearl paid the artefact's 300 FE (rfPerHit[1] x 2 x (1+2)/2, not the prose's 600), a held pearl spent 333 FE a tick ((long)(500 x (3-1)/3)) from two replies' own game-time stamps, and a stone in the slot was refused and kept server-side. Earlier: the coal generator's infusion carrier raised its burn to 750 ticks (600 + (int)(600*0.5/2)) and its rate to 90 FE a tick (60 + (long)(60*0.5)), the two info replies' own t=/energy=/burn= closing ΔE == 90 × Δburn, while the un-infused generator gave 60 × Δburn and a 600-tick burn and a stone in the infusion slot was refused and stayed server-side. Earlier: the coal generator's charge slot inserted exactly 1,000 FE a tick into a powercell item's own energy component, the two info replies' t= closing the rate, and the store fell by exactly what the item gained; a stone in that slot was refused and kept on the server. Earlier: a blazing infuser spends one catalyst and 10 FE a run on the 11th tick after its counter resets (the field is 10, the period 11 — two replies' counters close it exactly), raising the rod's quality by the catalyst's percentage of a whole 64-step stack (a nether star +1,125 on a 60,000-quality rod, redstone +375 quality and no duration), moving it to the output slot on its last step, costing exactly one catalyst and 10 of its 50,000 FE a run (a hopper-fed window proved one run every 11 ticks over several runs), infusing nothing without a catalyst, and refusing a stone; its recipe needs the parent's dimensional shard and machine frame. Earlier: a blazing agitator is a 3x3 box of blazing rods whose quality and duration climb by the square of a factor built from the neighbouring rods and whose clocks run down — three rods in a row rose 0.5176/0.5523/0.5176 a tick (the artefact's 0.2275/0.235/0.2275 adjacency factors, not a factor of 1), matched the single-precision fold of the whole box to four decimals over the window the two replies named, spent exactly 10 FE a tick of the 50,000 buffer, took exactly 100 FE a tick from a neighbour, moved finished rods to one of nine output slots unless their slot was locked, converted a plain blaze rod, refused an already-infused one and a stone, carried an agitated rod's component out through a hopper, and kept its store, locks and rods across a relaunch; its recipe needs the parent's machine frame and the absent #c:rods/blaze tag. Earlier: a blazing generator is four rod slots whose rates each climb the artefact's 1/150th-of-the-gap curve onto a 60 FE a tick ceiling over a 1,000,000 FE store — the rate over the window two replies named matched the single-precision fold to six decimals, a rod at its ceiling raised the store by exactly 60 FE per game tick, the 400-tick rod emptied its slot at its 400th tick and the rate decayed a 30th of the gap a tick until working fell and the store stopped, a doctored 999,995 FE generator clamped at 1,000,000 while still burning, the store pushed its whole 100,000 FE into a neighbour with no reserve, the rod's rftoolspower:blazing_rod_data component survived the give and the game read it back, the store and the rods survived a relaunch, a stone was refused as a rod, and the carried recipe needs the parent's machine frame. Earlier: a power level is a 0..9 redstone reading of the block it faces — at 250,000 of 500,000 FE its display face's wire read power=5 (stored * 10 / capacity, not the brief's 4), at 0 FE it read 0, at a full store it clamped to 9, the mirror state and the readout agreed, and a wire on another face stayed 0; the powerlevel refusal and the recipe's missing parent are parsed. Earlier: an ender monitor is a one-tick redstone pulse for the one generator event its mode names — the pearl's arrival lit its display face's output and a lamp beside it for exactly one sampled tick and cleared, the same shot left it silent once its mode was set to 'lost', a pearl lost at an idle destination pulsed both the 'arrived' and the 'lost' monitors, a monitor whose display points at the generator never pulsed, the modes and counters survive a relaunch, the endermonitor refusals parse, and its recipe needs the parent's machine base. Earlier: the endergenic pair fires a pearl across a 2-tick link and the destination pays rfPerHit[mode] x 2 when it lands inside the 15-tick charging window and nothing when it lands at idle; a charge with no injector makes no FE; the generator pushes all but its 2,000 FE reserve; a broken endergenic carries its store; both endergenic recipes need the parent machine frame; the enderlink refusals parse; the store and the link survive a relaunch. Earlier: a fresh cell1 is empty with six NONE faces; against a 100,000 FE generator it refuses the push until its west face is set INPUT, then takes exactly 250 FE a tick (tier1MaxRFPerTick) until the generator is empty, with the two stores adding up to the 100,000 seeded; a second cell1 beside it shares one network (3,000/1,000,000 in both), and a cell with a gap does not; a cell2 beside a cell1 joins the same network (5,000/4,500,000) while one with a gap stays alone (4,000,000) — the network is adjacency, not tier; an OUTPUT face pushes 250 FE a tick into a neighbour with nothing created or lost; the store and the face modes survive save and relaunch; a broken cell carries its own store and placing it gives it back; the power core's recipe crafts once and consumes its diamond, redstone block and three redstones, while cell1's recipe crafts nothing without the parent's machine frame; and the side command's bad face, bad mode and no-cell refusals parse as replies. Earlier still: a dimensional cell's charge slot (slot 2) charged a powercell item at exactly 30,000 FE a tick (powercellChargePerTick) out of a card-linked 100,000 FE pool over a frozen stepped window between two dimcell replies, the item holding the whole seed at rest while both linked cells read the drained pool, and a stone in that slot was refused and kept server-side; a dimensional cell's card-copy slot (slot 1) wrote its channel 23 onto a blank card clicked into it (onUpdateSlot(1) writes getNetworkId()), the copied card came back out through a hopper under the cell and linked a fresh cell into the same 50,000 FE pool, and a stone in that slot was refused and kept server-side. Earlier: in a two-package game (rftoolsbase's content loaded as a second --dev-mod) the dimensionalcell_simple recipe crafted 1x from exactly 4 redstone blocks, 2 diamonds, 2 quartz and the parent's machine frame, and the normal recipe likewise, every ingredient consumed; a stone in the frame's cell crafted nothing, and the advanced pattern with a plain diamond for the absent rftoolsbase:infused_diamond crafted nothing either. Earlier still: in the same two-package game the coal generator recipe crafted 1x rftoolspower:coalgenerator from exactly 6 coals, 2 redstone torches and 1 machine frame, every ingredient consumed; the stone-centre pattern crafted nothing. Earlier still: in the same two-package game the power monitor recipe crafted 1x rftoolspower:power_monitor from exactly 1 comparator, 2 redstone, 1 machine base and 1 redstone block, every ingredient consumed; the stone-centre pattern (phase T) crafted nothing. Earlier still: in the same two-package game the ender monitor recipe crafted 1x rftoolspower:ender_monitor from exactly 1 ender pearl (#c:ender_pearls), 3 redstone, 1 machine base and 2 redstone torches, every ingredient consumed; the stone-centre pattern crafted nothing. Earlier still: in the same two-package game the advanced dimensional-cell recipe crafted 1x rftoolspower:dimensionalcell_advanced from exactly 4 redstone blocks, 4 rftoolsbase:infused_diamond and 1 normal rftoolspower:dimensionalcell, every ingredient consumed; the plain-diamond pattern (DN) crafted nothing. Earlier still: in the same two-package game the cell1 recipe crafted 1x rftoolspower:cell1 from exactly 4 redstone, 4 rftoolspower:power_core1 and 1 rftoolsbase:machine_frame, every ingredient consumed; the stone-centre pattern (AC) crafted nothing. Earlier still: in the same two-package game the endergenic recipe crafted 1x rftoolspower:endergenic from exactly 4 diamonds, 2 ender pearls (#c:ender_pearls), 2 rftoolsbase:infused_enderpearl and 1 rftoolsbase:machine_frame, every ingredient consumed; the stone-centre pattern (AK) crafted nothing, and the pearl injector's recipe stays blocked(#c:chests-absent); the power level recipe crafted 1x rftoolspower:power_level from exactly 1 glass pane (#c:glass_panes), 2 redstone, 1 rftoolsbase:machine_base and 1 redstone block, every ingredient consumed; the stone-centre pattern (AW) crafted nothing; the power core 2 item gives held x1 and its recipe crafts 1x rftoolspower:power_core2 from exactly 4 rftoolsbase:dimensionalshard, 1 emerald, 3 redstone and 1 redstone block, every ingredient consumed; the diamond-for-shard pattern crafted nothing; the cell2 recipe copied the centre cell1's seeded 12345 FE onto the result cell2 (block_entity_data retagged to cell2_block_entity, parsed exact), consumed every ingredient, and an unseeded centre crafted a plain cell2 with no copied component; the cell3 recipe copied the centre cell2's seeded 23456 FE onto the result cell3 (retagged to cell3_block_entity, parsed exact), consumed every ingredient, and an unseeded centre crafted a plain cell3 with no copied component"
+echo "PASS: the endergenic generator's infusion carrier was accepted in its own slot (infused=256 factor=1.000), a mode-1 pearl paid the artefact's 300 FE (rfPerHit[1] x 2 x (1+2)/2, not the prose's 600), a held pearl spent 333 FE a tick ((long)(500 x (3-1)/3)) from two replies' own game-time stamps, and a stone in the slot was refused and kept server-side. Earlier: the coal generator's infusion carrier raised its burn to 750 ticks (600 + (int)(600*0.5/2)) and its rate to 90 FE a tick (60 + (long)(60*0.5)), the two info replies' own t=/energy=/burn= closing ΔE == 90 × Δburn, while the un-infused generator gave 60 × Δburn and a 600-tick burn and a stone in the infusion slot was refused and stayed server-side. Earlier: the coal generator's charge slot inserted exactly 1,000 FE a tick into a powercell item's own energy component, the two info replies' t= closing the rate, and the store fell by exactly what the item gained; a stone in that slot was refused and kept on the server. Earlier: a blazing infuser spends one catalyst and 10 FE a run on the 11th tick after its counter resets (the field is 10, the period 11 — two replies' counters close it exactly), raising the rod's quality by the catalyst's percentage of a whole 64-step stack (a nether star +1,125 on a 60,000-quality rod, redstone +375 quality and no duration), moving it to the output slot on its last step, costing exactly one catalyst and 10 of its 50,000 FE a run (a hopper-fed window proved one run every 11 ticks over several runs), infusing nothing without a catalyst, and refusing a stone; its recipe needs the parent's dimensional shard and machine frame. Earlier: a blazing agitator is a 3x3 box of blazing rods whose quality and duration climb by the square of a factor built from the neighbouring rods and whose clocks run down — three rods in a row rose 0.5176/0.5523/0.5176 a tick (the artefact's 0.2275/0.235/0.2275 adjacency factors, not a factor of 1), matched the single-precision fold of the whole box to four decimals over the window the two replies named, spent exactly 10 FE a tick of the 50,000 buffer, took exactly 100 FE a tick from a neighbour, moved finished rods to one of nine output slots unless their slot was locked, converted a plain blaze rod, refused an already-infused one and a stone, carried an agitated rod's component out through a hopper, and kept its store, locks and rods across a relaunch; its recipe needs the parent's machine frame and the absent #c:rods/blaze tag. Earlier: a blazing generator is four rod slots whose rates each climb the artefact's 1/150th-of-the-gap curve onto a 60 FE a tick ceiling over a 1,000,000 FE store — the rate over the window two replies named matched the single-precision fold to six decimals, a rod at its ceiling raised the store by exactly 60 FE per game tick, the 400-tick rod emptied its slot at its 400th tick and the rate decayed a 30th of the gap a tick until working fell and the store stopped, a doctored 999,995 FE generator clamped at 1,000,000 while still burning, the store pushed its whole 100,000 FE into a neighbour with no reserve, the rod's rftoolspower:blazing_rod_data component survived the give and the game read it back, the store and the rods survived a relaunch, a stone was refused as a rod, and the carried recipe needs the parent's machine frame. Earlier: a power level is a 0..9 redstone reading of the block it faces — at 250,000 of 500,000 FE its display face's wire read power=5 (stored * 10 / capacity, not the brief's 4), at 0 FE it read 0, at a full store it clamped to 9, the mirror state and the readout agreed, and a wire on another face stayed 0; the powerlevel refusal and the recipe's missing parent are parsed. Earlier: an ender monitor is a one-tick redstone pulse for the one generator event its mode names — the pearl's arrival lit its display face's output and a lamp beside it for exactly one sampled tick and cleared, the same shot left it silent once its mode was set to 'lost', a pearl lost at an idle destination pulsed both the 'arrived' and the 'lost' monitors, a monitor whose display points at the generator never pulsed, the modes and counters survive a relaunch, the endermonitor refusals parse, and its recipe needs the parent's machine base. Earlier: the endergenic pair fires a pearl across a 2-tick link and the destination pays rfPerHit[mode] x 2 when it lands inside the 15-tick charging window and nothing when it lands at idle; a charge with no injector makes no FE; the generator pushes all but its 2,000 FE reserve; a broken endergenic carries its store; both endergenic recipes need the parent machine frame; the enderlink refusals parse; the store and the link survive a relaunch. Earlier: a fresh cell1 is empty with six NONE faces; against a 100,000 FE generator it refuses the push until its west face is set INPUT, then takes exactly 250 FE a tick (tier1MaxRFPerTick) until the generator is empty, with the two stores adding up to the 100,000 seeded; a second cell1 beside it shares one network (3,000/1,000,000 in both), and a cell with a gap does not; a cell2 beside a cell1 joins the same network (5,000/4,500,000) while one with a gap stays alone (4,000,000) — the network is adjacency, not tier; an OUTPUT face pushes 250 FE a tick into a neighbour with nothing created or lost; the store and the face modes survive save and relaunch; a broken cell carries its own store and placing it gives it back; the power core's recipe crafts once and consumes its diamond, redstone block and three redstones, while cell1's recipe crafts nothing without the parent's machine frame; and the side command's bad face, bad mode and no-cell refusals parse as replies. Earlier still: a dimensional cell's charge slot (slot 2) charged a powercell item at exactly 30,000 FE a tick (powercellChargePerTick) out of a card-linked 100,000 FE pool over a frozen stepped window between two dimcell replies, the item holding the whole seed at rest while both linked cells read the drained pool, and a stone in that slot was refused and kept server-side; a dimensional cell's card-copy slot (slot 1) wrote its channel 23 onto a blank card clicked into it (onUpdateSlot(1) writes getNetworkId()), the copied card came back out through a hopper under the cell and linked a fresh cell into the same 50,000 FE pool, and a stone in that slot was refused and kept server-side. Earlier: in a two-package game (rftoolsbase's content loaded as a second --dev-mod) the dimensionalcell_simple recipe crafted 1x from exactly 4 redstone blocks, 2 diamonds, 2 quartz and the parent's machine frame, and the normal recipe likewise, every ingredient consumed; a stone in the frame's cell crafted nothing, and the advanced pattern with a plain diamond for the absent rftoolsbase:infused_diamond crafted nothing either. Earlier still: in the same two-package game the coal generator recipe crafted 1x rftoolspower:coalgenerator from exactly 6 coals, 2 redstone torches and 1 machine frame, every ingredient consumed; the stone-centre pattern crafted nothing. Earlier still: in the same two-package game the power monitor recipe crafted 1x rftoolspower:power_monitor from exactly 1 comparator, 2 redstone, 1 machine base and 1 redstone block, every ingredient consumed; the stone-centre pattern (phase T) crafted nothing. Earlier still: in the same two-package game the ender monitor recipe crafted 1x rftoolspower:ender_monitor from exactly 1 ender pearl (#c:ender_pearls), 3 redstone, 1 machine base and 2 redstone torches, every ingredient consumed; the stone-centre pattern crafted nothing. Earlier still: in the same two-package game the advanced dimensional-cell recipe crafted 1x rftoolspower:dimensionalcell_advanced from exactly 4 redstone blocks, 4 rftoolsbase:infused_diamond and 1 normal rftoolspower:dimensionalcell, every ingredient consumed; the plain-diamond pattern (DN) crafted nothing. Earlier still: in the same two-package game the cell1 recipe crafted 1x rftoolspower:cell1 from exactly 4 redstone, 4 rftoolspower:power_core1 and 1 rftoolsbase:machine_frame, every ingredient consumed; the stone-centre pattern (AC) crafted nothing. Earlier still: in the same two-package game the endergenic recipe crafted 1x rftoolspower:endergenic from exactly 4 diamonds, 2 ender pearls (#c:ender_pearls), 2 rftoolsbase:infused_enderpearl and 1 rftoolsbase:machine_frame, every ingredient consumed; the stone-centre pattern (AK) crafted nothing, and the pearl injector's recipe stays blocked(#c:chests-absent); the power level recipe crafted 1x rftoolspower:power_level from exactly 1 glass pane (#c:glass_panes), 2 redstone, 1 rftoolsbase:machine_base and 1 redstone block, every ingredient consumed; the stone-centre pattern (AW) crafted nothing; the power core 2 item gives held x1 and its recipe crafts 1x rftoolspower:power_core2 from exactly 4 rftoolsbase:dimensionalshard, 1 emerald, 3 redstone and 1 redstone block, every ingredient consumed; the diamond-for-shard pattern crafted nothing; the cell2 recipe copied the centre cell1's seeded 12345 FE onto the result cell2 (block_entity_data retagged to cell2_block_entity, parsed exact), consumed every ingredient, and an unseeded centre crafted a plain cell2 with no copied component; the cell3 recipe copied the centre cell2's seeded 23456 FE onto the result cell3 (retagged to cell3_block_entity, parsed exact), consumed every ingredient, and an unseeded centre crafted a plain cell3 with no copied component; a broken fuelled generator's item carries its fuel slot (coal x1, id+count parsed exact) beside its store and placing it restores slot and store, while an empty slot carries no fuel keys"

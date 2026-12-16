@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Build a game that carries TWO mods: this port and the harness receiver it proves the generator's
 # energy push against (`tools/harness-receiver/README.md`), then point the export
-# `launcher-game.sh env rftoolspower` reads at that build.
+# `hosted workflow env (gh-slice.sh) rftoolspower` reads at that build.
 #
-#   ports/tools/launcher-game.sh build rftoolspower     # once: launcher, Nightly, instance, export
+#   ports/tools/gh-slice.sh prepare (hosted) rftoolspower     # once: launcher, Nightly, instance, export
 #   ports/rftoolspower/tools/build-e2e-game.sh          # rebuild the export with both mods
-#   eval "$(ports/tools/launcher-game.sh env rftoolspower)"
+#   eval "$(ports/tools/hosted workflow env (gh-slice.sh) rftoolspower)"
 #
 # The launcher refuses nested package paths inside a mod folder, so the receiver's source is kept
 # as `.in` files and materialised here, under the launcher's own scratch root (never /tmp).
@@ -36,7 +36,7 @@ say() { printf '%s: %s\n' "${0##*/}" "$*" >&2; }
 die() { say "$*"; exit "${2:-1}"; }
 
 [ -x "$LAUNCHER" ] || die "launcher not installed; run: ports/tools/launcher-game.sh ensure" 2
-[ -x "$EXPORT/horizon-client" ] || die "no exported game; run: ports/tools/launcher-game.sh build rftoolspower" 2
+[ -x "$EXPORT/horizon-client" ] || die "no exported game; run: ports/tools/gh-slice.sh prepare (hosted) rftoolspower" 2
 [ -d "$VERSIONS" ] || die "no launcher versions under $VERSIONS" 3
 
 rm -rf "$MODSET"
