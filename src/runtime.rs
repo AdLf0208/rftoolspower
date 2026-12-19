@@ -76,6 +76,40 @@ pub fn infused_burn_ticks(fuel: Fuel, infused: i32) -> u32 {
     base.saturating_add(bonus)
 }
 
+/// The unit a menu data slot carries the generator's numbers in. The wire's
+/// `ClientboundContainerSetDataPacket` value is a short (`horizon-protocol`
+/// `ContainerSetData { value: i16 }`), and the buffer is 500,000 FE, so the menu sends
+/// `energy / 32` and `capacity / 32` (the `rftoolsbase` machine-menu precedent).
+pub const MENU_SCALE: i32 = 32;
+
+/// The menu data `[energy / 32, capacity / 32]` the coal generator's screen draws its energy bar
+/// from. Upstream's `GuiCoalGenerator` feeds its `EnergyBar` from the block entity's synced
+/// storage; this pin has no block-entity data sync, so the menu's data slots carry the same
+/// numbers (the `rftoolsbase` machine does the same).
+#[must_use]
+pub fn energy_menu_data(energy: i32, capacity: i32) -> [i32; 2] {
+    [energy.max(0) / MENU_SCALE, capacity.max(0) / MENU_SCALE]
+}
+
+/// The FE a menu data slot displays: the slot's `i16` unit scaled back by [`MENU_SCALE`], never
+/// negative and never past the buffer.
+#[must_use]
+pub fn displayed_energy(slot: i32, capacity: i32) -> i32 {
+    slot.max(0).saturating_mul(MENU_SCALE).min(capacity.max(0))
+}
+
+/// The filled height of an `height`-pixel vertical energy bar: McJtyLib's `EnergyBar` fills
+/// `energy * height / maxEnergy` from the bottom in integer arithmetic, 0 for no capacity or no
+/// bar, clamped to the bar's height.
+#[must_use]
+pub fn energy_bar_height(displayed: i32, capacity: i32, height: i32) -> i32 {
+    if capacity <= 0 || height <= 0 {
+        return 0;
+    }
+    let filled = i64::from(displayed.max(0)) * i64::from(height) / i64::from(capacity);
+    i32::try_from(filled.clamp(0, i64::from(height))).unwrap_or(height)
+}
+
 /// The FE one tick of holding an endergenic pearl costs at a given infusion
 /// (`EndergenicTileEntity.java:353`, `1.21_neo` @ `e44463ca`):
 /// `rf = (long)(rf * (3.0f - factor) / 3.0f)` with `rf = rfToHoldPearl` (500).
@@ -188,6 +222,110 @@ impl Fuel {
     }
 }
 
+/// The redstone mode McJtyLib's `BaseBEData` carries as `rsMode`: whether a redstone signal is
+/// ignored, stops the machine, or starts it. The coal generator declares
+/// `needsRedstoneMode() = true` (`CoalGeneratorTileEntity.java:109`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RedstoneMode {
+    /// `REDSTONE_IGNORED`: the machine always runs (upstream's default).
+    #[default]
+    Ignored,
+    /// `REDSTONE_OFFREQUIRED`: the machine runs only while unpowered.
+    Off,
+    /// `REDSTONE_ONREQUIRED`: the machine runs only while powered.
+    On,
+}
+
+impl RedstoneMode {
+    /// The three modes, in upstream's declaration order.
+    pub const ALL: [Self; 3] = [Self::Ignored, Self::Off, Self::On];
+
+    /// The name upstream's `StringRepresentable` codec writes (`BaseBEData.rsMode`).
+    #[must_use]
+    pub const fn saved(self) -> &'static str {
+        match self {
+            Self::Ignored => "Ignored",
+            Self::Off => "Off",
+            Self::On => "On",
+        }
+    }
+
+    /// The word `/rftoolspower redstone-mode` accepts.
+    #[must_use]
+    pub const fn command_name(self) -> &'static str {
+        match self {
+            Self::Ignored => "ignored",
+            Self::Off => "off",
+            Self::On => "on",
+        }
+    }
+
+    /// The mode a saved string names (exact, as the codec writes it).
+    #[must_use]
+    pub fn parse_saved(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.saved() == text)
+    }
+
+    /// The mode a command word names (case-insensitive).
+    #[must_use]
+    pub fn parse_command(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.command_name().eq_ignore_ascii_case(text))
+    }
+
+    /// Whether the machine may run with this redstone input: McJtyLib's `isMachineEnabled`
+    /// (`GenericTileEntity.java:149-160`) - ignored always runs; `Off` refuses while powered,
+    /// `On` while unpowered.
+    #[must_use]
+    pub const fn enabled(self, powered: bool) -> bool {
+        match self {
+            Self::Ignored => true,
+            Self::Off => !powered,
+            Self::On => powered,
+        }
+    }
+
+    /// The mode's index in [`Self::ALL`], the value a menu data slot carries.
+    #[must_use]
+    pub const fn ordinal(self) -> i32 {
+        match self {
+            Self::Ignored => 0,
+            Self::Off => 1,
+            Self::On => 2,
+        }
+    }
+
+    /// The mode a menu data slot names, `None` for a foreign value.
+    #[must_use]
+    pub fn from_ordinal(id: i32) -> Option<Self> {
+        usize::try_from(id)
+            .ok()
+            .and_then(|index| Self::ALL.get(index).copied())
+    }
+
+    /// The mode a press on the GUI's redstone widget brings next (upstream's choice widget
+    /// cycles its choices in declaration order).
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Ignored => Self::Off,
+            Self::Off => Self::On,
+            Self::On => Self::Ignored,
+        }
+    }
+
+    /// The two-letter caption the redstone widget draws.
+    #[must_use]
+    pub const fn short(self) -> &'static str {
+        match self {
+            Self::Ignored => "IG",
+            Self::Off => "OF",
+            Self::On => "ON",
+        }
+    }
+}
+
 /// What the generator's saved compound holds: `energy`, `burn` and `burn_max`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Generator {
@@ -216,11 +354,29 @@ impl Generator {
         self.burn > 0
     }
 
-    /// The block's `lit` state: burning, and enabled. Upstream's default redstone mode is
-    /// `REDSTONE_IGNORED`, so nothing else gates it in this slice.
+    /// The block's `lit` state: burning, and enabled (upstream's `isWorking`:
+    /// `burning > 0 && isMachineEnabled()`, `CoalGeneratorTileEntity.java:167-169`).
     #[must_use]
-    pub const fn lit(&self) -> bool {
-        self.burning()
+    pub const fn lit(&self, enabled: bool) -> bool {
+        self.burning() && enabled
+    }
+
+    /// One server tick of generation, only while the machine is enabled: upstream's `tickServer`
+    /// returns before `handlePowerGeneration` when `isMachineEnabled()` is false
+    /// (`CoalGeneratorTileEntity.java:123-133`), so a disabled generator neither spends burn nor
+    /// makes FE.
+    pub fn tick_enabled(&mut self, enabled: bool, infused: i32) -> i32 {
+        if enabled {
+            self.tick_infused(infused)
+        } else {
+            0
+        }
+    }
+
+    /// Light one fuel item, only while the machine is enabled: the load lives inside the gated
+    /// `handlePowerGeneration`, so a disabled generator never eats coal.
+    pub fn load_enabled(&mut self, enabled: bool, fuel: Fuel, infused: i32) -> bool {
+        enabled && self.load_infused(fuel, infused)
     }
 
     /// Whether the tick should take one item from the fuel slot: upstream loads fuel only when
@@ -285,6 +441,25 @@ pub fn fuel_payload(item: &str, count: u32) -> Option<(&str, u32)> {
 pub fn fuel_restored(item: &str, count: i32) -> Option<(&str, u32)> {
     let count = u32::try_from(count).ok()?;
     fuel_payload(item, count.min(64))
+}
+
+/// The most items one generator container slot carries (vanilla's stack size).
+pub const SLOT_MAX: u32 = 64;
+
+/// The count a broken generator's item carries for one container slot
+/// (slice 34, Gaps item 8's remainder): the slot's nonempty stack count,
+/// capped at one slotful. An empty slot carries nothing.
+#[must_use]
+pub fn slot_payload(count: u32) -> Option<u32> {
+    (1..=SLOT_MAX).contains(&count).then_some(count)
+}
+
+/// The count a placed generator restores into an empty slot from the payload
+/// its item carried: a positive count clamped to one slotful; zero or an
+/// absent payload restores nothing.
+#[must_use]
+pub fn slot_restored(count: u32) -> Option<u32> {
+    slot_payload(count.min(SLOT_MAX))
 }
 
 /// The generator a saved compound describes, with a doctored value clamped the way upstream's
@@ -441,6 +616,129 @@ impl Monitor {
             }
         }
         (self.level, self.alarm) != before
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The power monitor's GUI (`GuiPowerMonitor`)
+// ---------------------------------------------------------------------------
+
+/// The monitor screen's window, upstream's `imageWidth`/`imageHeight` (256 x 50).
+pub const MONITOR_SCREEN: [f32; 2] = [256.0, 50.0];
+
+/// Each band slider's track in the monitor window, `[x, y, width, height]` in GUI pixels, in
+/// [`Band::ALL`] order. Upstream lays the widgets out at runtime (McJtyLib panels, not a `.gui`
+/// file), so the exact rectangles are this port's reading of that layout: the window is
+/// 256 x 50, the `Min:`/`Max:` labels 30 wide at x 8, the track from x 40 to 212, and the value
+/// label at 216 (upstream's 30-wide scrollable label).
+pub const MONITOR_TRACKS: [[f32; 4]; 2] = [[40.0, 14.0, 172.0, 10.0], [40.0, 28.0, 172.0, 10.0]];
+
+/// The highest band percentage: upstream's slider `realMaximum(100)`.
+pub const BAND_MAX: i32 = PERCENT as i32;
+/// Where the maximum slider's button ids start: the minimum's are its value, 0…[`BAND_MAX`].
+const MAXIMUM_BUTTON: i32 = 1000;
+/// The highest maximum-slider button id.
+const MAXIMUM_BUTTON_END: i32 = MAXIMUM_BUTTON + BAND_MAX;
+
+/// A band slider: the alarm band's lower or upper percentage (`PowerMonitorData.minimum` /
+/// `maximum`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Band {
+    /// The band's lower edge.
+    Minimum,
+    /// The band's upper edge.
+    Maximum,
+}
+
+impl Band {
+    /// Both sliders, in the order upstream's GUI builds them.
+    pub const ALL: [Band; 2] = [Band::Minimum, Band::Maximum];
+
+    /// This slider's index in [`Monitor::menu_data`]: the level is 0, then the band.
+    #[must_use]
+    pub const fn data_index(self) -> usize {
+        match self {
+            Band::Minimum => 1,
+            Band::Maximum => 2,
+        }
+    }
+
+    /// The label the screen prints before the track.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Band::Minimum => "Min:",
+            Band::Maximum => "Max:",
+        }
+    }
+}
+
+impl Monitor {
+    /// The menu's data slots as the screen reads them: the level, then the band
+    /// (upstream's `PowerMonitorData(rflevel, minimum, maximum)`).
+    #[must_use]
+    pub fn menu_data(&self) -> [i32; 3] {
+        [self.level, self.minimum, self.maximum]
+    }
+
+    /// This monitor with one band slider at `value`: clamped to 0…=[`BAND_MAX`] and kept
+    /// ordered (`restored`'s rule, so the saved band and the read-back agree).
+    #[must_use]
+    pub fn with_band(self, band: Band, value: i32) -> Self {
+        let value = value.clamp(0, BAND_MAX);
+        let (minimum, maximum) = match band {
+            Band::Minimum => (value, self.maximum),
+            Band::Maximum => (self.minimum, value),
+        };
+        let (minimum, maximum) = if minimum <= maximum {
+            (minimum, maximum)
+        } else {
+            (maximum, minimum)
+        };
+        Self {
+            minimum,
+            maximum,
+            ..self
+        }
+    }
+}
+
+/// The band slider a click at `at` (GUI pixels in the monitor window) names, and the value its
+/// x position sets: a press anywhere on a track moves the knob there, as vanilla's slider does.
+#[must_use]
+pub fn band_at(at: [f32; 2]) -> Option<(Band, i32)> {
+    if !(0.0..MONITOR_SCREEN[0]).contains(&at[0]) || !(0.0..MONITOR_SCREEN[1]).contains(&at[1]) {
+        return None;
+    }
+    for (index, track) in MONITOR_TRACKS.iter().enumerate() {
+        let [x, y, width, height] = *track;
+        if (x..=x + width).contains(&at[0]) && (y..=y + height).contains(&at[1]) {
+            let fraction = (at[0] - x) / width;
+            let value = (fraction * BAND_MAX as f32).round() as i32;
+            return Some((Band::ALL[index], value.clamp(0, BAND_MAX)));
+        }
+    }
+    None
+}
+
+/// The menu button id a band slider press sends: the slider's index in the thousands and the
+/// value under it, so the server can tell the two apart.
+#[must_use]
+pub fn band_button(band: Band, value: i32) -> i32 {
+    let base = match band {
+        Band::Minimum => 0,
+        Band::Maximum => MAXIMUM_BUTTON,
+    };
+    base + value.clamp(0, BAND_MAX)
+}
+
+/// Decode a band button id; `None` for any other button.
+#[must_use]
+pub fn band_button_value(id: i32) -> Option<(Band, i32)> {
+    match id {
+        0..=BAND_MAX => Some((Band::Minimum, id)),
+        MAXIMUM_BUTTON..=MAXIMUM_BUTTON_END => Some((Band::Maximum, id - MAXIMUM_BUTTON)),
+        _ => None,
     }
 }
 
@@ -1593,6 +1891,29 @@ pub fn clamp_blazing(energy: i32) -> i32 {
     energy.clamp(0, BLAZING_CAPACITY)
 }
 
+/// The blazing generator's menu data slots, in the menu's order (`BlazingGeneratorTileEntity`'s
+/// `DefaultContainerProvider`: the energy handler, then one short listener per rod slot): the
+/// energy bar's `[energy / 32, capacity / 32]` and each slot's rate as the int its label shows
+/// (`(int) rfPerTick[i]`).
+#[must_use]
+pub fn blazing_menu_data(state: &Blazing) -> [i32; BLAZING_SLOTS + 2] {
+    let [energy, capacity] = energy_menu_data(state.energy, BLAZING_CAPACITY);
+    let mut data = [0; BLAZING_SLOTS + 2];
+    data[0] = energy;
+    data[1] = capacity;
+    for (slot, out) in state.slots.iter().zip(data[2..].iter_mut()) {
+        *out = slot.rft as i32;
+    }
+    data
+}
+
+/// The four rate labels a screen draws from the menu's data slots (2..6): `(int) rfPerTick[i]`.
+/// A slot the menu has not sent yet reads 0.
+#[must_use]
+pub fn blazing_rates(data: &[i32]) -> [i32; BLAZING_SLOTS] {
+    std::array::from_fn(|slot| data.get(slot + 2).copied().unwrap_or(0))
+}
+
 // ---------------------------------------------------------------------------
 // The blazing agitator (`BlazingAgitatorTileEntity`, `BlazingAgitatorAlgorithm`, `AgitatorData`)
 // ---------------------------------------------------------------------------
@@ -1663,13 +1984,15 @@ impl RodSlot {
     }
 }
 
-/// An agitator's saved state: its store and the nine `AgitatorData` locks.
+/// An agitator's saved state: its store, its nine `AgitatorData` locks and its redstone mode.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Agitator {
     /// The store, an int in the saved compound (`energyStorage`).
     pub energy: i32,
     /// Which input slots keep their finished rod (`locked[y*3 + x]`, all false on a fresh one).
     pub locks: [bool; AGITATOR_SLOTS],
+    /// McJtyLib's `BaseBEData.rsMode`: `Ignored` on a fresh machine (`needsRedstoneMode() = true`).
+    pub rs_mode: RedstoneMode,
 }
 
 impl Default for Agitator {
@@ -1677,6 +2000,7 @@ impl Default for Agitator {
         Self {
             energy: 0,
             locks: [false; AGITATOR_SLOTS],
+            rs_mode: RedstoneMode::default(),
         }
     }
 }
@@ -1836,6 +2160,121 @@ fn agitate(rod: &mut Rod, factor: f32, infuse: f32) {
 #[must_use]
 pub fn clamp_agitator(energy: i32) -> i32 {
     energy.clamp(0, AGITATOR_CAPACITY)
+}
+
+/// The blazing agitator's menu data slots, in the menu's order: the energy bar's
+/// `[energy / 32, capacity / 32]`, the nine lock bits and the redstone mode's ordinal.
+pub const AGITATOR_MENU_DATA: usize = AGITATOR_SLOTS + 3;
+/// Where the redstone mode rides in the menu's data slots (the last one).
+pub const AGITATOR_DATA_REDSTONE: usize = AGITATOR_MENU_DATA - 1;
+
+/// One pressable control of the blazing agitator's screen (`GuiBlazingAgitator.init`): the nine
+/// `lockXY` toggle buttons and the `redstone` choice widget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgitatorGuiButton {
+    /// `lockXY` at `(83 + 11x, 29 + 11y, 10, 10)`: the lock of box slot `y*3 + x`.
+    Lock(usize),
+    /// `redstone` at `(6, 44, 16, 16)`: cycles the machine's redstone mode.
+    Redstone,
+}
+
+impl AgitatorGuiButton {
+    /// Every control, in id order.
+    pub const ALL: [Self; AGITATOR_SLOTS + 1] = [
+        Self::Lock(0),
+        Self::Lock(1),
+        Self::Lock(2),
+        Self::Lock(3),
+        Self::Lock(4),
+        Self::Lock(5),
+        Self::Lock(6),
+        Self::Lock(7),
+        Self::Lock(8),
+        Self::Redstone,
+    ];
+
+    /// The menu button id the screen sends for this control.
+    #[must_use]
+    pub const fn id(self) -> i32 {
+        match self {
+            Self::Lock(slot) => slot as i32,
+            Self::Redstone => AGITATOR_SLOTS as i32,
+        }
+    }
+
+    /// The control a menu button id names, `None` for a foreign id.
+    #[must_use]
+    pub fn from_id(id: i32) -> Option<Self> {
+        usize::try_from(id)
+            .ok()
+            .and_then(|index| Self::ALL.get(index).copied())
+    }
+
+    /// The control's rectangle in the screen, window-relative (`blazing_agitator.gui`).
+    #[must_use]
+    pub const fn rect(self) -> [f32; 4] {
+        match self {
+            Self::Lock(slot) => [
+                83.0 + 11.0 * (slot % AGITATOR_COLUMNS) as f32,
+                29.0 + 11.0 * (slot / AGITATOR_COLUMNS) as f32,
+                10.0,
+                10.0,
+            ],
+            Self::Redstone => [6.0, 44.0, 16.0, 16.0],
+        }
+    }
+
+    /// The control under a window-relative point, `None` outside every rectangle.
+    #[must_use]
+    pub fn at(point: [f32; 2]) -> Option<Self> {
+        Self::ALL.into_iter().find(|button| {
+            let [x, y, w, h] = button.rect();
+            point[0] >= x && point[0] < x + w && point[1] >= y && point[1] < y + h
+        })
+    }
+}
+
+/// The agitator's menu data slots from its saved state (the tick writes them, the screen draws
+/// them and `agitateui` prints them).
+#[must_use]
+pub fn agitator_menu_data(state: &Agitator) -> [i32; AGITATOR_MENU_DATA] {
+    let [energy, capacity] = energy_menu_data(state.energy, AGITATOR_CAPACITY);
+    let mut data = [0; AGITATOR_MENU_DATA];
+    data[0] = energy;
+    data[1] = capacity;
+    for (slot, locked) in state.locks.iter().enumerate() {
+        data[2 + slot] = i32::from(*locked);
+    }
+    data[AGITATOR_DATA_REDSTONE] = state.rs_mode.ordinal();
+    data
+}
+
+/// The nine lock bits a menu's data slots carry; a slot the menu has not sent reads unlocked.
+#[must_use]
+pub fn agitator_locks(data: &[i32]) -> [bool; AGITATOR_SLOTS] {
+    std::array::from_fn(|slot| data.get(2 + slot).is_some_and(|value| *value != 0))
+}
+
+/// The redstone mode a menu's data slots carry; a slot the menu has not sent reads `Ignored`.
+#[must_use]
+pub fn agitator_redstone(data: &[i32]) -> RedstoneMode {
+    data.get(AGITATOR_DATA_REDSTONE)
+        .copied()
+        .and_then(RedstoneMode::from_ordinal)
+        .unwrap_or_default()
+}
+
+/// Apply a press on one of the screen's controls to the agitator's state: a lock toggles its
+/// bit, the redstone widget cycles the mode.
+pub fn agitator_press(state: &mut Agitator, button: AgitatorGuiButton) {
+    match button {
+        AgitatorGuiButton::Lock(slot) => {
+            if let Some(locked) = state.locks.get_mut(slot) {
+                *locked = !*locked;
+            }
+        }
+        AgitatorGuiButton::Redstone => state.rs_mode = state.rs_mode.next(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2039,6 +2478,17 @@ pub fn clamp_infuser(energy: i32) -> i32 {
     energy.clamp(0, INFUSER_CAPACITY)
 }
 
+/// The blazing infuser's menu data slots, in the menu's order: the energy bar's
+/// `[energy / 32, capacity / 32]` (`GuiBlazingInfuser`'s single `energybar`).
+pub const INFUSER_MENU_DATA: usize = 2;
+
+/// The infuser's menu data slots from its saved state (the tick writes them, the screen draws
+/// them and `infuserui` prints them).
+#[must_use]
+pub fn infuser_menu_data(state: &Infuser) -> [i32; INFUSER_MENU_DATA] {
+    energy_menu_data(state.energy, INFUSER_CAPACITY)
+}
+
 // ---------------------------------------------------------------------------
 // The dimensional cell (`modules/dimensionalcell`, artefact @ e44463ca)
 // ---------------------------------------------------------------------------
@@ -2230,6 +2680,116 @@ pub fn dim_extract(cells: &mut [DimCell], request: u32) -> u32 {
         taken += take;
     }
     taken
+}
+
+/// The menu's energy bar is a per-mille ratio: the wire's data slot is an `i16`, so the store
+/// itself does not fit for an advanced cell or a network. Upstream's `EnergyBar` carries
+/// `value(energy)` / `maxValue(capacity)` as ints; the menu carries the ratio.
+pub const DIM_BAR_MAX: i32 = 1000;
+
+/// The bar's fill in per-mille of capacity: upstream's `EnergyBar.value(energy).maxValue(capacity)`
+/// as the menu can carry it. 0 for an empty store or an absent capacity.
+#[must_use]
+pub fn dim_bar_value(stored: i64, capacity: i64) -> i32 {
+    if capacity <= 0 {
+        return 0;
+    }
+    let value = stored.max(0).saturating_mul(i64::from(DIM_BAR_MAX)) / capacity;
+    i32::try_from(value.clamp(0, i64::from(DIM_BAR_MAX))).unwrap_or(DIM_BAR_MAX)
+}
+
+/// The bar's filled height in pixels for a per-mille value, clamped to the bar's own height.
+#[must_use]
+pub fn dim_bar_height(value: i32, height: i32) -> i32 {
+    let value = value.clamp(0, DIM_BAR_MAX);
+    value.saturating_mul(height.max(0)) / DIM_BAR_MAX
+}
+
+/// The lifetime counters ride the menu's data slots in kFE units (the wire is a short).
+pub const DIM_STATS_SCALE: i64 = 1000;
+
+/// A lifetime counter as a menu data slot: kFE, clamped to what the short can carry.
+#[must_use]
+pub fn dim_stats_slot(total: i64) -> i32 {
+    let kfe = total.max(0) / DIM_STATS_SCALE;
+    i32::try_from(kfe.min(i64::from(i16::MAX))).unwrap_or(i32::from(i16::MAX))
+}
+
+/// One button of the dimensional cell's screen (`GuiDimensionalCell.init`): the three
+/// all-faces buttons and the stats clear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DimGuiButton {
+    /// `allnone` at (140,10,32,15): every face `NONE` (`ACTION_SETNONE`).
+    AllNone,
+    /// `allinput` at (140,27,32,15): every face `INPUT` (`ACTION_SETINPUT`).
+    AllInput,
+    /// `alloutput` at (140,44,32,15): every face `OUTPUT` (`ACTION_SETOUTPUT`).
+    AllOutput,
+    /// `clearstats` at (100,10,32,15): zero the lifetime counters (`ACTION_CLEARSTATS`).
+    Stats,
+}
+
+impl DimGuiButton {
+    /// Every button, in id order.
+    pub const ALL: [Self; 4] = [Self::AllNone, Self::AllInput, Self::AllOutput, Self::Stats];
+
+    /// The menu button id the screen sends for this button.
+    #[must_use]
+    pub const fn id(self) -> i32 {
+        match self {
+            Self::AllNone => 0,
+            Self::AllInput => 1,
+            Self::AllOutput => 2,
+            Self::Stats => 3,
+        }
+    }
+
+    /// The button a menu button id names, `None` for a foreign id.
+    #[must_use]
+    pub fn from_id(id: i32) -> Option<Self> {
+        Self::ALL.into_iter().find(|button| button.id() == id)
+    }
+
+    /// The button's rectangle in the screen, window-relative (`GuiDimensionalCell.init`).
+    #[must_use]
+    pub const fn rect(self) -> [f32; 4] {
+        match self {
+            Self::AllNone => [140.0, 10.0, 32.0, 15.0],
+            Self::AllInput => [140.0, 27.0, 32.0, 15.0],
+            Self::AllOutput => [140.0, 44.0, 32.0, 15.0],
+            Self::Stats => [100.0, 10.0, 32.0, 15.0],
+        }
+    }
+
+    /// The button's caption, as the artefact draws it.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::AllNone => "None",
+            Self::AllInput => "In",
+            Self::AllOutput => "Out",
+            Self::Stats => "Stats",
+        }
+    }
+
+    /// The button under a window-relative point, `None` outside every rectangle.
+    #[must_use]
+    pub fn at(point: [f32; 2]) -> Option<Self> {
+        Self::ALL.into_iter().find(|button| {
+            let [x, y, w, h] = button.rect();
+            point[0] >= x && point[0] < x + w && point[1] >= y && point[1] < y + h
+        })
+    }
+}
+
+/// Every face set to one mode: upstream's `setAllNone`/`setAllInput`/`setAllOutput`.
+#[must_use]
+pub fn dim_all_sides(mode: SideMode) -> Sides {
+    let mut sides = Sides::fresh();
+    for face in 0..6 {
+        sides.set(face, mode);
+    }
+    sides
 }
 
 /// The two observable fields a broken dimensional cell writes onto its dropped item.
@@ -2858,6 +3418,31 @@ mod tests {
         );
     }
 
+    // Slice 34 - the charge and infusion slots' payloads (Gaps 8's remainder).
+
+    #[test]
+    fn a_filled_slot_rides_on_the_broken_item() {
+        assert_eq!(slot_payload(1), Some(1), "one item rides");
+        assert_eq!(slot_payload(64), Some(64), "a whole slotful rides");
+        assert_eq!(slot_payload(0), None, "an empty slot carries nothing");
+        assert_eq!(
+            slot_payload(65),
+            None,
+            "more than one slotful cannot have been in the slot"
+        );
+    }
+
+    #[test]
+    fn a_restored_slot_payload_clamps_to_the_slot() {
+        assert_eq!(slot_restored(3), Some(3));
+        assert_eq!(
+            slot_restored(999),
+            Some(64),
+            "a doctored count clamps to one slotful"
+        );
+        assert_eq!(slot_restored(0), None, "zero restores nothing");
+    }
+
     #[test]
     fn charcoal_burns_like_coal_and_stone_is_no_fuel() {
         assert_eq!(Fuel::of("minecraft:charcoal"), Some(Fuel::Charcoal));
@@ -2884,8 +3469,83 @@ mod tests {
             assert_eq!(generator.tick(), 0);
         }
         assert_eq!(generator.energy, 0, "no fuel, no FE — the differential");
-        assert!(!generator.lit());
+        assert!(!generator.lit(true));
         assert!(generator.wants_fuel(), "an idle generator wants fuel");
+    }
+
+    #[test]
+    fn redstone_mode_parses_and_names_its_upstream_modes() {
+        assert_eq!(
+            RedstoneMode::default(),
+            RedstoneMode::Ignored,
+            "McJtyLib's BaseBEData default is REDSTONE_IGNORED"
+        );
+        for mode in RedstoneMode::ALL {
+            assert_eq!(
+                RedstoneMode::parse_saved(mode.saved()),
+                Some(mode),
+                "saved roundtrip"
+            );
+            assert_eq!(
+                RedstoneMode::parse_command(mode.command_name()),
+                Some(mode),
+                "command roundtrip"
+            );
+        }
+        assert_eq!(
+            RedstoneMode::parse_command("Off"),
+            Some(RedstoneMode::Off),
+            "the command word is read case-insensitively"
+        );
+        assert_eq!(RedstoneMode::parse_command("maybe"), None);
+        assert_eq!(
+            RedstoneMode::parse_saved("ignored"),
+            None,
+            "saved names are exact"
+        );
+        assert_eq!(
+            RedstoneMode::ALL.map(RedstoneMode::saved),
+            ["Ignored", "Off", "On"],
+            "upstream's declaration order and descriptions"
+        );
+    }
+
+    #[test]
+    fn redstone_mode_gates_the_machine_like_is_machine_enabled() {
+        // GenericTileEntity.isMachineEnabled(): IGNORED always runs, OFF refuses while powered,
+        // ON refuses while unpowered.
+        assert!(RedstoneMode::Ignored.enabled(false));
+        assert!(RedstoneMode::Ignored.enabled(true));
+        assert!(RedstoneMode::Off.enabled(false));
+        assert!(!RedstoneMode::Off.enabled(true));
+        assert!(!RedstoneMode::On.enabled(false));
+        assert!(RedstoneMode::On.enabled(true));
+    }
+
+    #[test]
+    fn a_disabled_generator_neither_burns_nor_eats_fuel() {
+        let mut generator = burning(0);
+        let burn = generator.burn;
+        assert_eq!(
+            generator.tick_enabled(false, 0),
+            0,
+            "a disabled machine makes nothing"
+        );
+        assert_eq!(generator.burn, burn, "and spends no burn");
+        assert!(
+            !generator.lit(false),
+            "a disabled machine is not lit, even while burning"
+        );
+        assert!(generator.lit(true));
+        assert!(
+            !generator.load_enabled(false, Fuel::Coal, 0),
+            "and loads no fuel: the load lives inside the gated generation"
+        );
+        assert_eq!(
+            generator.tick_enabled(true, 0),
+            60,
+            "enabled, it burns again"
+        );
     }
 
     #[test]
@@ -3206,6 +3866,85 @@ mod tests {
             swapped.minimum <= swapped.maximum,
             "a reversed band is ordered, not left impossible"
         );
+    }
+
+    // --- the power monitor's GUI -------------------------------------------
+
+    #[test]
+    fn the_monitor_menu_data_is_the_level_and_the_band() {
+        let monitor = Monitor::restored(3, 40, 60, false, 5);
+        assert_eq!(
+            monitor.menu_data(),
+            [3, 40, 60],
+            "upstream's PowerMonitorData(rflevel, minimum, maximum)"
+        );
+        assert_eq!(Band::Minimum.data_index(), 1, "the level is the first slot");
+        assert_eq!(Band::Maximum.data_index(), 2);
+        assert_eq!(
+            (Band::Minimum.label(), Band::Maximum.label()),
+            ("Min:", "Max:")
+        );
+    }
+
+    #[test]
+    fn a_slider_press_names_its_band_and_value() {
+        // x 40 is the track's left edge (0 %), x 212 its right (100 %); y 19 is the first row.
+        assert_eq!(band_at([40.0, 19.0]), Some((Band::Minimum, 0)));
+        assert_eq!(band_at([212.0, 19.0]), Some((Band::Minimum, 100)));
+        assert_eq!(
+            band_at([126.0, 19.0]),
+            Some((Band::Minimum, 50)),
+            "the middle of the track is half way"
+        );
+        assert_eq!(band_at([126.0, 33.0]), Some((Band::Maximum, 50)));
+        assert_eq!(band_at([10.0, 19.0]), None, "left of the track: the label");
+        assert_eq!(band_at([126.0, 26.0]), None, "between the two rows");
+        assert_eq!(band_at([300.0, 19.0]), None, "outside the window");
+        assert_eq!(band_at([126.0, -1.0]), None);
+    }
+
+    #[test]
+    fn a_band_button_round_trips_and_refuses_foreign_ids() {
+        for band in Band::ALL {
+            for value in [0, 1, 40, 99, 100] {
+                assert_eq!(
+                    band_button_value(band_button(band, value)),
+                    Some((band, value)),
+                    "{band:?} {value}%"
+                );
+            }
+        }
+        assert_ne!(
+            band_button(Band::Minimum, 50),
+            band_button(Band::Maximum, 50),
+            "the two sliders never collide"
+        );
+        for foreign in [101, 500, 999, 1101, 2000, -1] {
+            assert_eq!(
+                band_button_value(foreign),
+                None,
+                "button {foreign} is not ours"
+            );
+        }
+    }
+
+    #[test]
+    fn a_band_value_clamps_and_stays_ordered() {
+        let monitor = Monitor::restored(3, 20, 80, false, 5);
+        assert_eq!(
+            monitor.clone().with_band(Band::Minimum, 40).menu_data(),
+            [3, 40, 80]
+        );
+        assert_eq!(
+            monitor.clone().with_band(Band::Maximum, 60).menu_data(),
+            [3, 20, 60]
+        );
+        assert_eq!(
+            monitor.clone().with_band(Band::Minimum, 250).menu_data(),
+            [3, 80, 100],
+            "a value above 100 clamps, and the band stays ordered"
+        );
+        assert_eq!(monitor.with_band(Band::Maximum, -5).menu_data(), [3, 0, 20]);
     }
 
     // --- the power level ---------------------------------------------------
@@ -4341,6 +5080,41 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_blazing_menu_data_is_the_bar_and_the_four_rates() {
+        let mut blazing = Blazing {
+            energy: 750_000,
+            ..Blazing::default()
+        };
+        blazing.slots[0].rft = 60.0;
+        blazing.slots[1].rft = 12.9;
+        blazing.slots[2].rft = 5.7;
+        let data = blazing_menu_data(&blazing);
+        // The bar is the store in the menu's short units.
+        assert_eq!(data[0], 750_000 / MENU_SCALE);
+        assert_eq!(data[1], BLAZING_CAPACITY / MENU_SCALE);
+        assert_eq!(
+            &data[2..],
+            &[60, 12, 5, 0],
+            "each label is (int) rft - truncated, as upstream's String.valueOf((int) ...)"
+        );
+    }
+
+    #[test]
+    fn the_blazing_labels_read_the_data_slots() {
+        assert_eq!(blazing_rates(&[100, 1000, 60, 10, 0, 0]), [60, 10, 0, 0]);
+        assert_eq!(
+            blazing_rates(&[]),
+            [0; BLAZING_SLOTS],
+            "before the first tick the menu has sent no data, so every label reads zero"
+        );
+        assert_eq!(
+            blazing_rates(&[100, 1000, 7]),
+            [7, 0, 0, 0],
+            "a short data vector keeps its slots and pads the rest with zeroes"
+        );
+    }
+
     // -- the blazing agitator -------------------------------------------------
 
     /// A 3×3 box with default rods at the given slots.
@@ -4658,6 +5432,129 @@ mod tests {
         assert_eq!(clamp_agitator(12_345), 12_345);
     }
 
+    #[test]
+    fn the_agitator_menu_data_is_the_bar_the_locks_and_the_redstone() {
+        let mut state = Agitator {
+            energy: 30_000,
+            ..Agitator::default()
+        };
+        state.locks[0] = true;
+        state.locks[4] = true;
+        state.rs_mode = RedstoneMode::On;
+        let data = agitator_menu_data(&state);
+        assert_eq!(data.len(), AGITATOR_MENU_DATA, "bar 2 + locks 9 + rs 1");
+        assert_eq!(data[0], 30_000 / MENU_SCALE, "the bar is the store / 32");
+        assert_eq!(data[1], AGITATOR_CAPACITY / MENU_SCALE);
+        assert_eq!(
+            &data[2..11],
+            &[1, 0, 0, 0, 1, 0, 0, 0, 0],
+            "one int per lock, slot order"
+        );
+        assert_eq!(data[AGITATOR_DATA_REDSTONE], RedstoneMode::On.ordinal());
+        assert_eq!(agitator_locks(&data), state.locks);
+        assert_eq!(agitator_redstone(&data), RedstoneMode::On);
+        assert_eq!(
+            agitator_locks(&[]),
+            [false; AGITATOR_SLOTS],
+            "before the first tick the menu has sent no data, so nothing is locked"
+        );
+        assert_eq!(
+            agitator_redstone(&[]),
+            RedstoneMode::Ignored,
+            "and a fresh machine is redstone-ignored"
+        );
+        assert_eq!(
+            agitator_redstone(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9]),
+            RedstoneMode::Ignored,
+            "a foreign ordinal is the default, not a panic"
+        );
+    }
+
+    #[test]
+    fn an_agitator_gui_button_hit_tests_the_artefact_rectangles() {
+        for button in AgitatorGuiButton::ALL {
+            let [x, y, w, h] = button.rect();
+            assert_eq!(
+                AgitatorGuiButton::at([x + w / 2.0, y + h / 2.0]),
+                Some(button),
+                "the centre of {button:?} at {x},{y} {w}x{h}"
+            );
+            assert_eq!(AgitatorGuiButton::from_id(button.id()), Some(button));
+        }
+        assert_eq!(
+            AgitatorGuiButton::Lock(0).rect(),
+            [83.0, 29.0, 10.0, 10.0],
+            "lock00"
+        );
+        assert_eq!(
+            AgitatorGuiButton::Lock(1).rect(),
+            [94.0, 29.0, 10.0, 10.0],
+            "lock10 is the second column of the first row"
+        );
+        assert_eq!(
+            AgitatorGuiButton::Lock(3).rect(),
+            [83.0, 40.0, 10.0, 10.0],
+            "lock01 is the second row"
+        );
+        assert_eq!(
+            AgitatorGuiButton::Lock(8).rect(),
+            [105.0, 51.0, 10.0, 10.0],
+            "lock22 is the bottom right"
+        );
+        assert_eq!(
+            AgitatorGuiButton::Redstone.rect(),
+            [6.0, 44.0, 16.0, 16.0],
+            "the redstone widget"
+        );
+        assert_eq!(
+            AgitatorGuiButton::at([93.0, 34.0]),
+            None,
+            "between two columns of toggles"
+        );
+        assert_eq!(
+            AgitatorGuiButton::at([88.0, 39.5]),
+            None,
+            "between two rows of toggles"
+        );
+        assert_eq!(AgitatorGuiButton::at([0.0, 0.0]), None);
+        assert_eq!(AgitatorGuiButton::from_id(10), None, "no eleventh control");
+        assert_eq!(
+            AgitatorGuiButton::ALL.map(AgitatorGuiButton::id),
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+            "the ids are the toggles' slots then the redstone widget"
+        );
+    }
+
+    #[test]
+    fn a_lock_press_toggles_its_slot_and_the_redstone_press_cycles() {
+        let mut state = Agitator::default();
+        agitator_press(&mut state, AgitatorGuiButton::Lock(4));
+        assert!(state.locks[4], "a press locks slot 4");
+        agitator_press(&mut state, AgitatorGuiButton::Lock(4));
+        assert!(!state.locks[4], "the next press unlocks it");
+        assert!(!state.locks[0], "and touches no other slot");
+        agitator_press(&mut state, AgitatorGuiButton::Lock(AGITATOR_SLOTS));
+        assert_eq!(
+            state.locks, [false; AGITATOR_SLOTS],
+            "a slot outside the box is no lock"
+        );
+        assert_eq!(state.rs_mode, RedstoneMode::Ignored);
+        for mode in [RedstoneMode::Off, RedstoneMode::On, RedstoneMode::Ignored] {
+            agitator_press(&mut state, AgitatorGuiButton::Redstone);
+            assert_eq!(state.rs_mode, mode, "the widget cycles all three modes");
+        }
+        assert_eq!(
+            [RedstoneMode::Ignored, RedstoneMode::Off, RedstoneMode::On].map(RedstoneMode::short),
+            ["IG", "OF", "ON"],
+            "the widget's captions"
+        );
+        assert_eq!(
+            [RedstoneMode::Ignored, RedstoneMode::Off, RedstoneMode::On].map(RedstoneMode::ordinal),
+            [0, 1, 2]
+        );
+        assert_eq!(RedstoneMode::from_ordinal(3), None);
+    }
+
     /// An infuser that can pay for a run.
     fn fed(energy: i32) -> Infuser {
         Infuser {
@@ -4713,6 +5610,33 @@ mod tests {
         }
         assert_eq!(wraps, 4, "four wraps in four periods of 11 ticks");
         assert_eq!(infuser.counter, INFUSER_COUNTER_START);
+    }
+
+    #[test]
+    fn the_infuser_menu_data_is_the_bar() {
+        let state = Infuser {
+            energy: 12_345,
+            ..Infuser::default()
+        };
+        let data = infuser_menu_data(&state);
+        assert_eq!(data.len(), INFUSER_MENU_DATA, "the bar's two slots");
+        assert_eq!(data[0], 12_345 / MENU_SCALE, "the bar is the store / 32");
+        assert_eq!(data[1], INFUSER_CAPACITY / MENU_SCALE);
+        assert_eq!(
+            infuser_menu_data(&Infuser::default()),
+            [0, INFUSER_CAPACITY / MENU_SCALE],
+            "a fresh machine is empty"
+        );
+        assert_eq!(
+            displayed_energy(data[0], INFUSER_CAPACITY),
+            12_320,
+            "the wire's unit is exact to 32 FE"
+        );
+        assert_eq!(
+            energy_bar_height(12_320, INFUSER_CAPACITY, 38),
+            9,
+            "12,320 x 38 / 50,000 in integer arithmetic"
+        );
     }
 
     #[test]
@@ -5199,6 +6123,115 @@ mod tests {
         );
     }
 
+    // Slice 37 - the dimensional cell's GUI: the bar's data, the stats slots and the buttons
+    // (`GuiDimensionalCell.init`, `DimensionalCellData` at e44463ca).
+
+    #[test]
+    fn the_dim_bar_carries_the_store_as_per_mille_of_capacity() {
+        assert_eq!(dim_bar_value(0, 250_000), 0);
+        assert_eq!(dim_bar_value(125_000, 250_000), 500);
+        assert_eq!(dim_bar_value(250_000, 250_000), 1000);
+        assert_eq!(
+            dim_bar_value(300_000, 250_000),
+            DIM_BAR_MAX,
+            "an over-capacity store clamps to the top"
+        );
+        assert_eq!(dim_bar_value(100, 0), 0, "no capacity, no bar");
+        assert_eq!(dim_bar_value(-5, 250_000), 0);
+        assert_eq!(
+            dim_bar_value(125_000, 500_000),
+            250,
+            "a network's sums: 125,000 of 500,000 is a quarter"
+        );
+    }
+
+    #[test]
+    fn the_dim_bar_height_is_the_filled_pixels_of_its_frame() {
+        assert_eq!(dim_bar_height(0, 54), 0);
+        assert_eq!(dim_bar_height(500, 54), 27);
+        assert_eq!(dim_bar_height(1000, 54), 54);
+        assert_eq!(dim_bar_height(1001, 54), 54, "clamped to the frame");
+        assert_eq!(dim_bar_height(-1, 54), 0);
+        assert_eq!(dim_bar_height(500, 0), 0);
+    }
+
+    #[test]
+    fn the_dim_stats_slot_is_kfe_clamped_to_the_short() {
+        assert_eq!(DIM_STATS_SCALE, 1000);
+        assert_eq!(dim_stats_slot(0), 0);
+        assert_eq!(dim_stats_slot(5_000), 5);
+        assert_eq!(dim_stats_slot(9_999), 9, "truncated, as the display's kFE");
+        assert_eq!(dim_stats_slot(-5), 0);
+        assert_eq!(
+            dim_stats_slot(i64::MAX),
+            i32::from(i16::MAX),
+            "the wire's data slot is a short"
+        );
+    }
+
+    #[test]
+    fn a_dim_gui_button_hit_tests_the_artefact_rectangles() {
+        for button in DimGuiButton::ALL {
+            let [x, y, w, h] = button.rect();
+            assert_eq!(
+                DimGuiButton::at([x + w / 2.0, y + h / 2.0]),
+                Some(button),
+                "the centre of {button:?} at {x},{y} {w}x{h}"
+            );
+            assert_eq!(DimGuiButton::from_id(button.id()), Some(button));
+        }
+        assert_eq!(
+            DimGuiButton::at([140.0, 10.0]),
+            Some(DimGuiButton::AllNone),
+            "the rectangle's top left is inside"
+        );
+        assert_eq!(
+            DimGuiButton::at([172.0, 10.0]),
+            None,
+            "its right edge is outside"
+        );
+        assert_eq!(DimGuiButton::at([0.0, 0.0]), None);
+        assert_eq!(
+            DimGuiButton::at([139.0, 10.0]),
+            None,
+            "between the stats and the none buttons"
+        );
+        assert_eq!(
+            DimGuiButton::at([100.0, 26.0]),
+            None,
+            "below the stats button, above the input one's column"
+        );
+        assert_eq!(DimGuiButton::from_id(9), None);
+        assert_eq!(
+            DimGuiButton::ALL.map(DimGuiButton::rect),
+            [
+                [140.0, 10.0, 32.0, 15.0],
+                [140.0, 27.0, 32.0, 15.0],
+                [140.0, 44.0, 32.0, 15.0],
+                [100.0, 10.0, 32.0, 15.0],
+            ]
+        );
+        assert_eq!(
+            DimGuiButton::ALL.map(DimGuiButton::label),
+            ["None", "In", "Out", "Stats"]
+        );
+    }
+
+    #[test]
+    fn the_artefact_all_buttons_set_every_face() {
+        for (mode, name) in [
+            (SideMode::None, "none"),
+            (SideMode::Input, "input"),
+            (SideMode::Output, "output"),
+        ] {
+            let sides = dim_all_sides(mode);
+            for face in 0..6 {
+                assert_eq!(sides.get(face).name(), name, "face {face}");
+            }
+        }
+        assert_eq!(dim_all_sides(SideMode::None), Sides::fresh());
+    }
+
     // Slice 18 — the dimensional-cell recipes in a two-package game (jar
     // `data/rftoolspower/recipe/dimensionalcell_simple.json` at 259ebd61…).
 
@@ -5607,5 +6640,59 @@ mod tests {
         assert_eq!(cell3_copied_energy(Some(23_456)), Some(23_456));
         assert_eq!(cell3_copied_energy(Some(0)), Some(0));
         assert_eq!(cell3_copied_energy(None), None);
+    }
+
+    // Slice 35 - the coal generator's GUI data (the menu's two data slots and the energy bar).
+
+    #[test]
+    fn the_menu_data_carries_the_store_in_short_sized_units() {
+        assert_eq!(energy_menu_data(0, 500_000), [0, 15_625]);
+        assert_eq!(
+            energy_menu_data(250_000, 500_000),
+            [7_812, 15_625],
+            "the wire's data value is a short, so 250,000 FE rides as 7,812 (249,984)"
+        );
+        assert_eq!(energy_menu_data(500_000, 500_000), [15_625, 15_625]);
+        assert_eq!(
+            energy_menu_data(-5, -5),
+            [0, 0],
+            "a doctored negative clamps to 0"
+        );
+    }
+
+    #[test]
+    fn a_displayed_slot_is_scaled_back_and_clamped() {
+        assert_eq!(
+            displayed_energy(7_812, 500_000),
+            249_984,
+            "7,812 x 32: a short slot shows 31 FE granularity"
+        );
+        assert_eq!(displayed_energy(0, 500_000), 0);
+        assert_eq!(displayed_energy(15_625, 500_000), 500_000);
+        assert_eq!(
+            displayed_energy(99_999, 500_000),
+            500_000,
+            "a doctored slot never displays past the buffer"
+        );
+        assert_eq!(displayed_energy(-3, 500_000), 0);
+    }
+
+    #[test]
+    fn the_energy_bar_fills_from_the_bottom() {
+        assert_eq!(energy_bar_height(0, 500_000, 54), 0, "empty, dark");
+        assert_eq!(energy_bar_height(250_000, 500_000, 54), 27, "half full");
+        assert_eq!(energy_bar_height(500_000, 500_000, 54), 54, "full");
+        assert_eq!(
+            energy_bar_height(249_984, 500_000, 54),
+            26,
+            "truncated, as the bar's integer arithmetic is"
+        );
+        assert_eq!(energy_bar_height(100, 0, 54), 0, "no capacity, no bar");
+        assert_eq!(energy_bar_height(100, 500_000, 0), 0, "no height, no bar");
+        assert_eq!(
+            energy_bar_height(999_999, 500_000, 54),
+            54,
+            "clamped to the bar"
+        );
     }
 }

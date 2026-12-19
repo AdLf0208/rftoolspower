@@ -11,31 +11,36 @@ use std::sync::{Arc, LazyLock, Mutex};
 use mod_api::{
     self, BlockClick, BlockDropsEvent, BlockEntityEvent, BlockEntityPart, BlockEntityTickEvent,
     BlockEntityTickReply, BlockEntityTicksEvent, BlockPart, BlockSide, BlockSignalEvent,
-    BlockState, Command, CommandArgumentValue, Component, ComponentId, Compound, CraftingGrid,
-    CraftingRecipeCodec, CraftingRecipeKind, Direction, ENERGY, EnergyHandler, Flow, Host,
-    HostSide, HostTransaction, Identifier, InteractionResult, IsSignalSourceEvent,
-    ItemComponentHandler, ItemDrop, ItemKey, ItemPart, ItemPlace, ItemResource, ItemStack,
-    LevelHost, LevelRef, LevelSide, LevelTickPostEvent, ModContainer, ModEnergyBuffer,
-    NeighbourUpdate, OnBlockPlacedByEvent, Registrar, RegistrationContext, RightClickBlockEvent,
-    RunModCommandEvent, ServerHost, StateForPlacementEvent, Tag, Text, Transaction, UseItemOnEvent,
-    UseWithoutItemEvent,
+    BlockState, ClientHost, Command, CommandArgumentValue, Component, ComponentId, Compound,
+    CraftingGrid, CraftingRecipeCodec, CraftingRecipeKind, Direction, DrawContext, ENERGY,
+    EnergyHandler, Flow, Host, HostSide, HostTransaction, Identifier, InteractionResult,
+    IsSignalSourceEvent, ItemComponentHandler, ItemDrop, ItemKey, ItemPart, ItemPlace,
+    ItemResource, ItemStack, LevelHost, LevelRef, LevelSide, LevelTickPostEvent, MenuButtonEvent,
+    MenuContainer, MenuPart, MenuSlotRulesEvent, ModContainer, ModEnergyBuffer, NeighbourUpdate,
+    OnBlockPlacedByEvent, Registrar, RegistrationContext, RightClickBlockEvent, RunModCommandEvent,
+    Screen, ScreenClickEvent, ScreenDrawEvent, ScreenEvent, ServerHost, StateForPlacementEvent,
+    Tag, Text, Transaction, UseItemOnEvent, UseWithoutItemEvent,
 };
 
 use crate::runtime::{
-    AGITATOR_CAPACITY, AGITATOR_INSERT_PER_TICK, AGITATOR_OUTPUTS, AGITATOR_SLOTS,
-    AGITATOR_USE_PER_TICK, Agitator, BLAZING_CAPACITY, BLAZING_SLOTS, Blazing, BlazingSlot,
-    CAPACITY, Catalyst, Cell, DimCardRoute, DimCell, DimCellPayload, DimTier, ENDERGENIC_CAPACITY,
-    EXTRACT_PER_TICK, EnderMonitor, Endergenic, FIRST_POWER_OBSERVE_TICKS, Fuel, Generator,
-    HOLDING, IDLE, INFUSER_CAPACITY, INFUSER_CATALYST, INFUSER_COUNTER_START, INFUSER_INPUT,
+    AGITATOR_CAPACITY, AGITATOR_COLUMNS, AGITATOR_INSERT_PER_TICK, AGITATOR_OUTPUTS,
+    AGITATOR_SLOTS, AGITATOR_USE_PER_TICK, Agitator, AgitatorGuiButton, BAND_MAX, BLAZING_CAPACITY,
+    BLAZING_SLOTS, Band, Blazing, BlazingSlot, CAPACITY, Catalyst, Cell, DIM_BAR_MAX, DimCardRoute,
+    DimCell, DimCellPayload, DimGuiButton, DimTier, ENDERGENIC_CAPACITY, EXTRACT_PER_TICK,
+    EnderMonitor, Endergenic, FIRST_POWER_OBSERVE_TICKS, Fuel, Generator, HOLDING, IDLE,
+    INFUSER_CAPACITY, INFUSER_CATALYST, INFUSER_COUNTER_START, INFUSER_INPUT,
     INFUSER_INSERT_PER_TICK, INFUSER_OUTPUT, INFUSER_SLOTS, INJECTOR_SLOTS, Infuser, Loss,
-    MAX_DISTANCE, MAX_INFUSE, MONITOR_SIGNAL, Monitor, MonitorMode, NETWORK_MAX, OBSERVE_TICKS,
-    PEARL, PowerLevel, Pulse, ROD_START_STEPS, Rod, RodSlot, SideMode, Sides, Tier, as_capability,
-    capacity as network_capacity, charge_step, clamp_agitator, clamp_blazing, clamp_endergenic,
-    clamp_energy, clamp_infuser, clamped_energy, dim_capacity, dim_card_network, dim_card_route,
-    dim_charge_step, dim_drop_payload, dim_extract, dim_receive, dim_restore_payload, dim_stored,
-    generator_rf_per_tick, infused_factor, network_valid, pearl_lost, receive as network_receive,
-    restored, rf_per_tick, rising_edge, send_amount, stored as network_stored,
-    take as network_take,
+    MAX_DISTANCE, MAX_INFUSE, MENU_SCALE, MONITOR_SCREEN, MONITOR_SIGNAL, MONITOR_TRACKS, Monitor,
+    MonitorMode, NETWORK_MAX, OBSERVE_TICKS, PEARL, PowerLevel, Pulse, ROD_START_STEPS,
+    RedstoneMode, Rod, RodSlot, SideMode, Sides, Tier, agitator_locks, agitator_menu_data,
+    agitator_press, agitator_redstone, as_capability, band_at, band_button, band_button_value,
+    blazing_menu_data, blazing_rates, capacity as network_capacity, charge_step, clamp_agitator,
+    clamp_blazing, clamp_endergenic, clamp_energy, clamp_infuser, clamped_energy, dim_all_sides,
+    dim_bar_height, dim_bar_value, dim_capacity, dim_card_network, dim_card_route, dim_charge_step,
+    dim_drop_payload, dim_extract, dim_receive, dim_restore_payload, dim_stats_slot, dim_stored,
+    displayed_energy, energy_bar_height, energy_menu_data, generator_rf_per_tick, infused_factor,
+    infuser_menu_data, network_valid, pearl_lost, receive as network_receive, restored,
+    rf_per_tick, rising_edge, send_amount, stored as network_stored, take as network_take,
 };
 
 /// The generator block; the block entity type carries its own path.
@@ -58,6 +63,9 @@ const CHARGE_SLOT: usize = 1;
 const UPGRADE_SLOT: usize = 2;
 /// Three slots: fuel, the charge item and the infusion carrier.
 const SLOTS: usize = 3;
+/// The generator's menu type (`data/rftoolspower/horizon/menu/coal_generator_menu.json`): three
+/// container slots and two data slots carrying the energy bar's numbers.
+pub(crate) const GENERATOR_MENU: &str = "rftoolspower:coal_generator_menu";
 /// The endergenic's infusion carrier slot. Upstream's endergenic container is `empty(...)` — the
 /// factor is McJtyLib's `ITEM_INFUSABLE` implicit component on the block's item, applied at
 /// placement — so this port carries the same int on an existing item in this one slot. The
@@ -77,6 +85,8 @@ const KEY_BURN_MAX: &str = "burn_max";
 const KEY_INFUSED: &str = "infused";
 /// The block-NBT key, McJtyLib's `DefaultInfusable.save(tag, "infusable")`.
 const KEY_INFUSABLE_SAVED: &str = "infusable";
+/// The saved redstone mode, McJtyLib's `BaseBEData.rsMode` field.
+const KEY_RS_MODE: &str = "rs_mode";
 /// This port's own int component, the analogue of McJtyLib's `ITEM_INFUSABLE`: the int 0…256 whose
 /// quotient by `maxInfuse` is the factor both generator rules use.
 const INFUSABLE_DATA: &str = "rftoolspower:infusable_data";
@@ -182,6 +192,13 @@ pub(crate) fn declare(
         .build();
     let block = r.block_key(GENERATOR);
     r.block_container(&block, generator_container());
+    // A generator is a Java block entity, not a `Container`: upstream keeps its
+    // slots in the item (the loot's `item_inventory`) instead of scattering
+    // them. Without this the engine spills the container on break
+    // (`Containers.dropContents`) beside the payload that carries it (slice 34,
+    // measured: the charge cell dropped as its own item while the broken
+    // generator's item carried it too).
+    r.block_container_keeps_contents(&block);
     r.block_energy(&block, generator_battery());
     // A broken generator's item carries its store (`block_drops`) and clamps it back when placed
     // again (this Part on the block item).
@@ -199,13 +216,18 @@ pub(crate) fn declare(
             "rftoolspower: the coal generator part was refused: {error}"
         ));
     }
+    // The menu Part: the screen's slot rules for the three container slots.
+    r.menu_part(GENERATOR_MENU, GeneratorMenuPart);
 
-    // The monitor: a block entity type, a Part and its item's Part. It has no container and no
-    // energy buffer — it reads the block it faces, it is not a battery.
+    // The monitor: a block entity type, a Part and its item's Part. It has no energy buffer -
+    // it reads the block it faces, it is not a battery - and its one-slot menu exists only to
+    // carry the GUI (the pin's menu format has no zero-slot menu).
     let kind = r
         .block_entity_type(MONITOR_TYPE)
         .blocks(&["power_monitor"])
         .build();
+    let block = r.block_key(MONITOR);
+    r.block_container(&block, monitor_container());
     let item = r.item_key(MONITOR);
     r.item_part(item, MonitorItemPart);
     if let Err(error) = r.block_entity_part(&kind, MonitorPart) {
@@ -213,6 +235,7 @@ pub(crate) fn declare(
             "rftoolspower: the power monitor part was refused: {error}"
         ));
     }
+    r.menu_part(POWER_MONITOR_MENU, MonitorMenuPart);
 
     // The power level: a type and a Part. Like the monitor it has no container and no buffer —
     // it reads the block it faces and mirrors the ratio into its redstone output. It carries no
@@ -281,6 +304,8 @@ pub(crate) fn declare(
             "rftoolspower: the dimensional cell part was refused: {error}"
         ));
     }
+    // The cell's menu Part: the three GUI slots' admission rules (upstream's itemValid).
+    r.menu_part(DIM_MENU, DimMenuPart);
 
     // The endergenic generator: a type, the buffer the monitor reads (5,000,000 FE, nothing in or
     // out through the capability — it pushes on its own tick), its Part and its item's Part.
@@ -342,6 +367,8 @@ pub(crate) fn declare(
             "rftoolspower: the blazing generator part was refused: {error}"
         ));
     }
+    // The menu Part: the four rod slots' admission rule for the screen.
+    r.menu_part(BLAZING_MENU, BlazingMenuPart);
 
     // The blazing agitator: a type, its eighteen slots (nine in, nine out), its 50,000 FE buffer
     // and its Part. Its item carries the store and the locks through `block_entity_data`.
@@ -354,6 +381,7 @@ pub(crate) fn declare(
     r.block_energy(&block, agitator_battery());
     let item = r.item_key(AGITATOR);
     r.item_part(item, AgitatorItemPart);
+    r.menu_part(AGITATOR_MENU, AgitatorMenuPart);
     if let Err(error) = r.block_entity_part(&kind, AgitatorPart) {
         context.refuse(&format!(
             "rftoolspower: the blazing agitator part was refused: {error}"
@@ -371,6 +399,8 @@ pub(crate) fn declare(
     r.block_energy(&block, infuser_battery());
     let item = r.item_key(INFUSER);
     r.item_part(item, InfuserItemPart);
+    // The menu Part: the rod input, the take-only output and the catalyst predicate.
+    r.menu_part(INFUSER_MENU, InfuserMenuPart);
     if let Err(error) = r.block_entity_part(&kind, InfuserPart) {
         context.refuse(&format!(
             "rftoolspower: the blazing infuser part was refused: {error}"
@@ -555,7 +585,7 @@ pub(crate) fn generator_container() -> ModContainer {
         faces: std::array::from_fn(|_| vec![FUEL_SLOT, CHARGE_SLOT, UPGRADE_SLOT]),
         inputs: vec![FUEL_SLOT, CHARGE_SLOT, UPGRADE_SLOT],
         outputs: vec![CHARGE_SLOT],
-        menu: None,
+        menu: Some(GENERATOR_MENU.to_owned()),
     }
 }
 
@@ -612,6 +642,24 @@ pub(crate) fn write_generator(saved: &mut Tag, state: &Generator) {
     set_int(saved, KEY_ENERGY, state.energy);
     set_int(saved, KEY_BURN, state.burn as i32);
     set_int(saved, KEY_BURN_MAX, state.burn_max as i32);
+}
+
+/// The generator's redstone mode from its saved compound (McJtyLib's `BaseBEData.rsMode`; an
+/// absent or doctored name is the `Ignored` default, which is also a fresh machine's).
+pub(crate) fn read_redstone_mode(saved: &Tag) -> RedstoneMode {
+    match saved.get(KEY_RS_MODE) {
+        Some(Tag::String(text)) => {
+            RedstoneMode::parse_saved(&text.to_string_lossy()).unwrap_or_default()
+        }
+        _ => RedstoneMode::default(),
+    }
+}
+
+/// Write the redstone mode into a saved compound as upstream's serialised name.
+fn write_redstone_mode(saved: &mut Tag, mode: RedstoneMode) {
+    if let Tag::Compound(nbt) = saved {
+        nbt.insert(KEY_RS_MODE.into(), Tag::String(mode.saved().into()));
+    }
 }
 
 /// A saved flag, false when absent or of another type (vanilla's NBT boolean is a byte).
@@ -674,34 +722,50 @@ pub(crate) fn write_power_level(saved: &mut Tag, state: &PowerLevel) {
 // The readout `/rftoolspower info` prints
 // ---------------------------------------------------------------------------
 
+/// What `/rftoolspower info` prints beside the generator's own saved state: the three slots'
+/// contents and the redstone input the mode gates.
+pub(crate) struct GeneratorReport<'a> {
+    /// The fuel slot's item and count.
+    pub fuel: Option<(&'a str, u32)>,
+    /// The charge slot's item, count, FE and whether it has an energy handler.
+    pub charge: Option<(&'a str, u32, u32, bool)>,
+    /// The infusion carrier's item id and infusion level.
+    pub carrier: Option<(&'a str, i32)>,
+    /// The redstone mode and the signal the generator sees (`getBestNeighborSignal`).
+    pub redstone: (RedstoneMode, i32),
+    /// The menu's data slots `[energy/32, capacity/32]` as the screen receives them.
+    pub menu: [i32; 2],
+}
+
 /// The generator's report line as `/rftoolspower info` prints it, `t` being the world time (the
 /// in-game check uses it, and the nonce, to prove a reply is fresh).
 pub(crate) fn generator_line(
     pos: [i32; 3],
     state: &Generator,
-    fuel: Option<(&str, u32)>,
-    charge: Option<(&str, u32, u32, bool)>,
-    // The carrier's item id and the infusion level its component carries.
-    carrier: Option<(&str, i32)>,
+    report: GeneratorReport<'_>,
     t: i64,
     nonce: Option<&str>,
 ) -> String {
-    let fuel = match fuel {
+    let fuel = match report.fuel {
         Some((item, count)) => format!("{item} x{count}"),
         None => "empty".to_owned(),
     };
-    let charge = match charge {
+    let charge = match report.charge {
         Some((item, count, fe, cap)) => format!(
             "{item} x{count} ({fe} FE, cap={})",
             if cap { "yes" } else { "no" }
         ),
         None => "empty".to_owned(),
     };
-    let (carrier, infused) = carrier.unwrap_or(("empty", 0));
+    let (carrier, infused) = report.carrier.unwrap_or(("empty", 0));
+    let (mode, power) = report.redstone;
     let suffix = nonce.map_or(String::new(), |nonce| format!(" nonce={nonce}"));
+    let menu_energy = displayed_energy(report.menu[0], CAPACITY);
+    let menu_capacity = displayed_energy(report.menu[1], CAPACITY);
     format!(
-        "Coal Generator at {},{},{}: {}/{} FE (burning {}/{} ticks, lit {}, fuel {fuel}, \
-         charge {charge}, carrier {carrier}, infused {infused} factor {:.3} rf {}, t={t}{suffix})",
+        "Coal Generator at {},{},{}: {}/{} FE (burning {}/{} ticks, lit {}, redstone {} power {}, \
+         fuel {fuel}, charge {charge}, carrier {carrier}, infused {infused} factor {:.3} rf {}, \
+         menu {menu_energy}/{menu_capacity} slots {},{}, t={t}{suffix})",
         pos[0],
         pos[1],
         pos[2],
@@ -709,9 +773,13 @@ pub(crate) fn generator_line(
         CAPACITY,
         state.burn,
         state.burn_max,
-        state.lit(),
+        state.lit(mode.enabled(power > 0)),
+        mode.command_name(),
+        power,
         infused_factor(infused),
         generator_rf_per_tick(infused),
+        report.menu[0],
+        report.menu[1],
     )
 }
 
@@ -787,6 +855,34 @@ pub(crate) fn tick_generator(
             nbt.remove(&KEY_FUEL_COUNT.into());
         }
     }
+    // The charge and infusion slots ride the same way (slice 34, Gaps item 8's
+    // remainder): their whole stacks are mirrored through the engine's own item
+    // codec, so the cell's FE and the carrier's infused level travel too. A
+    // doctored payload is validated by the codec on the way back and cleared.
+    for (slot, key) in [
+        (CHARGE_SLOT, KEY_CHARGE_ITEM),
+        (UPGRADE_SLOT, KEY_CARRIER_ITEM),
+    ] {
+        if items.get(slot).is_some_and(Option::is_none) {
+            let restored = match saved.get(key) {
+                Some(Tag::Compound(nbt)) => {
+                    ItemStack::from_saved_nbt(&*host, nbt).and_then(|mut stack| {
+                        let count = crate::runtime::slot_restored(stack.count())?;
+                        stack.set_count(count).ok()?;
+                        Some(stack)
+                    })
+                }
+                _ => None,
+            };
+            if let Some(stack) = restored {
+                items[slot] = Some(stack);
+                changed = true;
+            }
+            if let Tag::Compound(nbt) = saved {
+                nbt.remove(&key.into());
+            }
+        }
+    }
     // The infusion level is read from the carrier's own component every tick, as upstream reads
     // `DefaultInfusable` from its `ITEM_INFUSABLE` component, and saved under McJtyLib's own key.
     let infused = items
@@ -794,19 +890,28 @@ pub(crate) fn tick_generator(
         .and_then(Option::as_ref)
         .map_or(0, infused_of);
     let infused_before = int_or(saved, KEY_INFUSABLE_SAVED, 0);
+    // The redstone input: upstream caches `getBestNeighborSignal` in `powerLevel` on a neighbour
+    // change and placement (BaseBlock/checkRedstone); reading it live each tick is the same
+    // answer between changes, and the pin exposes it on the level (LevelRef::best_neighbor_signal,
+    // the injector's `power_at` precedent).
+    let mode = read_redstone_mode(saved);
+    let powered = power_at(&*host, level, pos) > 0;
+    let enabled = mode.enabled(powered);
     // The charge slot is filled at the level tick's end, not here: a block entity is out of the
     // world during its own tick, so `ItemPlace::capability` answers nothing for its items.
+    // The push is NOT gated: upstream calls handleSendingEnergy() before the isMachineEnabled()
+    // return (CoalGeneratorTileEntity.java:126-131).
     push_energy(host, level, pos, &mut state);
     if state.wants_fuel()
         && let Some(stack) = items.get(FUEL_SLOT).and_then(Option::clone)
         && let Some(fuel) = Fuel::of(&item_id(&*host, &stack))
-        && state.load_infused(fuel, infused)
+        && state.load_enabled(enabled, fuel, infused)
     {
         // One item is spent; `shrink` answers `None` when that empties the stack.
         items[FUEL_SLOT] = stack.shrink(1);
         changed = true;
     }
-    state.tick_infused(infused);
+    state.tick_enabled(enabled, infused);
     changed |= state != before || infused_before != infused;
     write_generator(saved, &state);
     set_int(saved, KEY_INFUSABLE_SAVED, infused);
@@ -844,8 +949,37 @@ pub(crate) fn tick_generator(
             }
         }
     }
+    // Mirror the charge and infusion slots beside the store too (slice 34, the
+    // same rule): the whole stack through the engine's item codec, so its own
+    // components travel with it. An emptied slot clears its key.
+    for (slot, key) in [
+        (CHARGE_SLOT, KEY_CHARGE_ITEM),
+        (UPGRADE_SLOT, KEY_CARRIER_ITEM),
+    ] {
+        let current = match items.get(slot).and_then(Option::as_ref) {
+            Some(stack) if crate::runtime::slot_payload(stack.count()).is_some() => {
+                stack.to_saved_nbt(&*host)
+            }
+            _ => None,
+        };
+        let before = match saved.get(key) {
+            Some(Tag::Compound(nbt)) => Some(nbt.clone()),
+            _ => None,
+        };
+        changed |= current != before;
+        if let Tag::Compound(nbt) = saved {
+            match current {
+                Some(compound) => {
+                    nbt.insert(key.into(), Tag::Compound(compound));
+                }
+                None => {
+                    nbt.remove(&key.into());
+                }
+            }
+        }
+    }
     if level.is_some() {
-        mirror_lit(host, pos, state.lit());
+        mirror_lit(host, pos, state.lit(enabled));
     }
     changed
 }
@@ -875,46 +1009,61 @@ pub(crate) fn on_level_tick_post(
 }
 
 /// Charge the item in each queued generator's slot, taking exactly what moved out of its store.
+/// Also rewrites the menu's data slots after every post: they are transient (a reload starts
+/// with an empty vector) and the charge's `merge_data` reloads the block entity, so the screen
+/// must be given this tick's store again.
 fn charge_queued(host: &mut dyn ServerHost, level: LevelRef, queued: BTreeSet<[i32; 3]>) {
     for pos in queued {
         if block_id(&*host, level, pos).as_deref() != Some(GENERATOR) {
             continue;
         }
-        let Some(entity) = host.block_entity(level, pos) else {
-            continue;
-        };
-        let Some(saved) = entity.data(&*host) else {
-            continue;
-        };
-        let stored = clamp_energy(int(&Tag::Compound(saved), KEY_ENERGY));
-        if stored == 0 {
-            continue;
+        charge_one(host, level, pos);
+        // The menu's data slots in the level-tick's post phase, after the charge's write.
+        if let Some(entity) = host.block_entity(level, pos)
+            && let Some(saved) = entity.data(&*host)
+        {
+            let data = energy_menu_data(int(&Tag::Compound(saved), KEY_ENERGY), CAPACITY);
+            let _ = entity.set_data_slots(host, data.to_vec());
         }
-        let place = ItemPlace::BlockEntity {
-            level,
-            pos,
-            side: None,
-            slot: CHARGE_SLOT,
-        };
-        let Some(item) = place.capability(host, &mod_api::ITEM_ENERGY) else {
-            continue;
-        };
-        let room = item.capacity(host).saturating_sub(item.amount(host));
-        let asked = charge_step(stored, i32::try_from(room).unwrap_or(i32::MAX));
-        if asked == 0 {
-            continue;
-        }
-        let moved = host
-            .transaction(|host, tx| -> Result<u32, ()> {
-                Ok(item.insert(host, tx, u32::try_from(asked).unwrap_or(0)))
-            })
-            .unwrap_or(0);
-        let moved = asked.min(i32::try_from(moved).unwrap_or(i32::MAX));
-        if moved > 0 {
-            let mut patch = Compound::new();
-            patch.insert(KEY_ENERGY.into(), Tag::Int(stored - moved));
-            let _ = entity.merge_data(host, patch);
-        }
+    }
+}
+
+/// One generator's charge at the level tick's end.
+fn charge_one(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) {
+    let Some(entity) = host.block_entity(level, pos) else {
+        return;
+    };
+    let Some(saved) = entity.data(&*host) else {
+        return;
+    };
+    let stored = clamp_energy(int(&Tag::Compound(saved), KEY_ENERGY));
+    if stored == 0 {
+        return;
+    }
+    let place = ItemPlace::BlockEntity {
+        level,
+        pos,
+        side: None,
+        slot: CHARGE_SLOT,
+    };
+    let Some(item) = place.capability(host, &mod_api::ITEM_ENERGY) else {
+        return;
+    };
+    let room = item.capacity(host).saturating_sub(item.amount(host));
+    let asked = charge_step(stored, i32::try_from(room).unwrap_or(i32::MAX));
+    if asked == 0 {
+        return;
+    }
+    let moved = host
+        .transaction(|host, tx| -> Result<u32, ()> {
+            Ok(item.insert(host, tx, u32::try_from(asked).unwrap_or(0)))
+        })
+        .unwrap_or(0);
+    let moved = asked.min(i32::try_from(moved).unwrap_or(i32::MAX));
+    if moved > 0 {
+        let mut patch = Compound::new();
+        patch.insert(KEY_ENERGY.into(), Tag::Int(stored - moved));
+        let _ = entity.merge_data(host, patch);
     }
 }
 
@@ -973,6 +1122,10 @@ fn dim_charge_queued(host: &mut dyn ServerHost, level: LevelRef, queued: BTreeSe
                 let _ = write_dim_cell(host, level, at, cell.energy, cell.network);
             }
         }
+        add_dim_stat(host, level, pos, KEY_EXTRACTED, i64::from(taken));
+        // The menu's data slots are transient: the writes above reloaded the block entity, so the
+        // screen is given this tick's state again (slice 35's trap).
+        refresh_dim_menu(host, level, pos);
     }
 }
 
@@ -1120,6 +1273,110 @@ pub(crate) fn tick_monitor(
         }
     }
     changed
+}
+
+/// The monitor's menu type
+/// (`data/rftoolspower/horizon/menu/power_monitor_menu.json`): one inert hidden slot -
+/// upstream's monitor container has no slots at all, and the pin refuses a menu with fewer than
+/// one (`horizon-mod-package/src/content.rs:1608`) - and the three data slots the screen reads
+/// (upstream's `PowerMonitorData`: level, minimum, maximum).
+pub(crate) const POWER_MONITOR_MENU: &str = "rftoolspower:power_monitor_menu";
+
+/// The monitor's container: one slot nothing reaches - every face's list is empty, and it is
+/// neither an input nor an output. The screen hides it and the menu marks it a result, so no
+/// click can fill it; it exists only because the pin's menu format demands a slot.
+pub(crate) fn monitor_container() -> ModContainer {
+    ModContainer {
+        slots: 1,
+        faces: std::array::from_fn(|_| Vec::new()),
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        menu: Some(POWER_MONITOR_MENU.to_owned()),
+    }
+}
+
+/// The monitor's screen: upstream's 256 x 50 window with its one container slot hidden, the
+/// player inventory at vanilla's own position below the panel (`GenericGuiContainer` draws it at
+/// 84 as any container screen does), and no stock labels (the screen draws `Min:`/`Max:` itself).
+pub(crate) fn monitor_screen() -> Screen {
+    Screen {
+        width: MONITOR_SCREEN[0],
+        height: MONITOR_SCREEN[1],
+        slots: vec![None],
+        inventory_x: 8.0,
+        inventory_y: 84.0,
+        own_labels: true,
+        own_background: false,
+        ..Screen::default()
+    }
+}
+
+/// The slider's groove, its filled part, its knob and its text (`0xAARRGGBB`).
+const TRACK_GROOVE: u32 = 0xFF_30_30_30;
+const TRACK_FILL: u32 = 0xFF_3C_C0_3C;
+const KNOB: u32 = 0xFF_D0_D0_D0;
+const LABEL: u32 = 0xFF_E0_E0_E0;
+
+/// Draw one band slider at `track` (window-relative, offset by `origin`): the groove, the
+/// filled part up to `value`, the knob, the `Min:`/`Max:` label and the value with its `%`.
+fn draw_band(
+    draw: &mut dyn DrawContext,
+    origin: [f32; 2],
+    track: [f32; 4],
+    band: Band,
+    value: i32,
+) {
+    let rect = [
+        origin[0] + track[0],
+        origin[1] + track[1],
+        track[2],
+        track[3],
+    ];
+    draw.fill(rect, TRACK_GROOVE);
+    let knob = rect[0] + rect[2] * (value as f32 / BAND_MAX as f32).clamp(0.0, 1.0);
+    if knob > rect[0] {
+        draw.fill([rect[0], rect[1], knob - rect[0], rect[3]], TRACK_FILL);
+    }
+    draw.fill([knob - 2.0, rect[1] - 1.0, 4.0, rect[3] + 2.0], KNOB);
+    draw.text(band.label(), [origin[0] + 8.0, rect[1] + 1.0], LABEL, false);
+    draw.text(
+        &format!("{value}%"),
+        [origin[0] + 216.0, rect[1] + 1.0],
+        LABEL,
+        false,
+    );
+}
+
+/// The monitor's line for `/rftoolspower monitorui` from the menu's data slots: the level, the
+/// band and the game time, with the harness nonce when the command carried one.
+pub(crate) fn monitor_ui_text(pos: [i32; 3], data: &[i32], t: i64, nonce: Option<&str>) -> String {
+    let shown_level = data.first().copied().unwrap_or(0);
+    let minimum = data.get(1).copied().unwrap_or(0);
+    let maximum = data.get(2).copied().unwrap_or(0);
+    let suffix = nonce.map_or(String::new(), |nonce| format!(" nonce={nonce}"));
+    format!(
+        "Power Monitor GUI at {},{},{}: level={shown_level} min={minimum} max={maximum} t={t}{suffix}",
+        pos[0], pos[1], pos[2],
+    )
+}
+
+/// The monitor's line for `/rftoolspower monitorui`: the data slots the screen draws from, as
+/// the block entity holds them.
+pub(crate) fn monitor_ui_line(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    nonce: Option<&str>,
+) -> String {
+    if block_id(&*host, level, pos).as_deref() != Some(MONITOR) {
+        return NO_MONITOR.to_owned();
+    }
+    let Some(entity) = host.block_entity(level, pos) else {
+        return NO_MONITOR.to_owned();
+    };
+    let data = entity.data_slots(&*host).unwrap_or_default();
+    let t = level.game_time(&*host).unwrap_or(0);
+    monitor_ui_text(pos, &data, t, nonce)
 }
 
 /// A state decoded for `block_signal`, cached by ordinal: a state's properties never change.
@@ -1297,6 +1554,53 @@ pub(crate) fn set_band(
     format!(
         "Power Monitor band at {},{},{}: {}..{} (alarm at the next observation)",
         pos[0], pos[1], pos[2], banded.minimum, banded.maximum
+    )
+}
+
+/// Set the coal generator's redstone mode (upstream's `setRSMode`, the GUI's Ignored/Off/On
+/// buttons); the next tick gates on it. Answers the line a player reads, with the signal the
+/// generator currently sees so the mode and the input are both in the reply.
+pub(crate) fn set_redstone_mode(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    word: &str,
+    nonce: Option<&str>,
+) -> String {
+    let suffix = nonce.map_or(String::new(), |nonce| format!(" nonce={nonce}"));
+    if block_id(&*host, level, pos).as_deref() != Some(GENERATOR) {
+        return NO_GENERATOR.to_owned();
+    }
+    let Some(entity) = host.block_entity(level, pos) else {
+        return NO_GENERATOR.to_owned();
+    };
+    let Some(saved) = entity.data(&*host) else {
+        return NO_GENERATOR.to_owned();
+    };
+    let mut saved = Tag::Compound(saved);
+    let Some(mode) = RedstoneMode::parse_command(word) else {
+        return format!(
+            "Coal Generator redstone mode at {},{},{}: unknown '{word}' (ignored|off|on){suffix}",
+            pos[0], pos[1], pos[2]
+        );
+    };
+    write_redstone_mode(&mut saved, mode);
+    if let Tag::Compound(data) = saved {
+        let _ = entity.replace_data(host, data);
+    }
+    let _ = entity.set_changed(&mut *host);
+    let power = power_at(&*host, Some(level), pos);
+    format!(
+        "Coal Generator redstone mode at {},{},{}: {} (power {power}, machine {}){suffix}",
+        pos[0],
+        pos[1],
+        pos[2],
+        mode.command_name(),
+        if mode.enabled(power > 0) {
+            "enabled"
+        } else {
+            "disabled"
+        }
     )
 }
 
@@ -2134,6 +2438,15 @@ pub(crate) fn generator_click(
         return None;
     }
     let Some(held) = held.filter(|stack| stack.count() > 0) else {
+        // An empty hand opens the generator's menu (upstream's `useWithoutItem` opens its GUI).
+        // When there is no menu to open (no block entity, no connection, a cancelled open) the
+        // click still reads the machine out.
+        if let Some(entity) = host.block_entity(level, click.pos)
+            && let Some(player) = host.player(click.player)
+            && player.open_menu(&mut *host, entity).unwrap_or(false)
+        {
+            return Some(InteractionResult::Success);
+        }
         let line = status_line(host, level, click.pos, None);
         if let Some(player) = host.player(click.player) {
             let _ = player.action_bar(host, Text::literal(line));
@@ -2263,6 +2576,13 @@ pub(crate) fn cell_result_patch(centre_patch: &Compound, type_id: &str) -> Compo
 const KEY_FUEL_ID: &str = "fuel_id";
 const KEY_FUEL_COUNT: &str = "fuel_count";
 
+/// The charge and infusion slots' keys (slice 34, Gaps item 8's remainder):
+/// each slot's whole stack, encoded by the engine's own item-storage codec
+/// (`ItemStack::to_saved_nbt`), so the cell's FE and the carrier's infused
+/// level travel beside the store.
+const KEY_CHARGE_ITEM: &str = "charge_item";
+const KEY_CARRIER_ITEM: &str = "carrier_item";
+
 /// The patch a broken generator's drop carries: its saved compound (the
 /// store) plus, when the fuel slot held fuel, the fuel payload keys —
 /// tagged with the generator's block entity type, as every carrier here.
@@ -2358,8 +2678,11 @@ pub(crate) fn on_block_drops(level: &dyn LevelHost, event: &mut BlockDropsEvent<
             }
             _ => None,
         };
-        if !crate::runtime::carried(&read_generator(&Tag::Compound(saved.clone())))
+        let carried_payload = Tag::Compound(saved.clone());
+        if !crate::runtime::carried(&read_generator(&carried_payload))
             && fuel.is_none()
+            && carried_payload.get(KEY_CHARGE_ITEM).is_none()
+            && carried_payload.get(KEY_CARRIER_ITEM).is_none()
         {
             return Flow::Continue;
         }
@@ -2464,11 +2787,14 @@ impl ItemPart for GeneratorItemPart {
         if clamped == current {
             return;
         }
+        // The same isWorking() the tick mirrors: burning AND enabled by the mode and signal.
+        let enabled =
+            read_redstone_mode(&saved).enabled(power_at(&*host, Some(level), event.pos) > 0);
         write_generator(&mut saved, &clamped);
         if let Tag::Compound(data) = saved {
             let _ = entity.replace_data(host, data);
         }
-        mirror_lit(host, event.pos, clamped.lit());
+        mirror_lit(host, event.pos, clamped.lit(enabled));
     }
 }
 
@@ -2523,6 +2849,15 @@ pub(crate) fn monitor_click(
     let level = host.level(click.dimension.key().id())?;
     if block_id(&*host, level, click.pos).as_deref() != Some(MONITOR) {
         return None;
+    }
+    // An empty-handed right click opens the monitor's GUI (upstream's `useWithoutItem`); when
+    // there is no menu to open (no block entity, no connection, a cancelled open) the click
+    // still reads the machine out in the action bar.
+    if let Some(entity) = host.block_entity(level, click.pos)
+        && let Some(player) = host.player(click.player)
+        && player.open_menu(&mut *host, entity).unwrap_or(false)
+    {
+        return Some(InteractionResult::Success);
     }
     let line = monitor_status_line(host, level, click.pos, None);
     if let Some(player) = host.player(click.player) {
@@ -2594,12 +2929,96 @@ impl BlockEntityPart for MonitorPart {
         let pos = event.pos;
         let level = in_place_level(host);
         let mut saved = Tag::Compound(std::mem::take(&mut event.entity.nbt));
-        let changed = tick_monitor(host, level, pos, &mut saved);
+        let mut changed = tick_monitor(host, level, pos, &mut saved);
+        let state = read_monitor(&saved);
         if let Tag::Compound(nbt) = saved {
             event.entity.nbt = nbt;
         }
+        // The menu's data slots: the screen's sliders draw them and `monitorui` prints them.
+        // The wire's values are shorts, so the band is sent as its percentages (0..100).
+        let data = state.menu_data().to_vec();
+        if event.entity.data != data {
+            event.entity.data = data;
+            changed = true;
+        }
         if !changed {
             *event.reply = BlockEntityTickReply::Unchanged;
+        }
+    }
+
+    /// The monitor's 256 x 50 screen with its two band sliders.
+    fn screen(&self, _host: &dyn Host, _event: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(monitor_screen())
+    }
+
+    /// The two sliders and their `%` labels, drawn from the menu's data slots.
+    fn screen_draw(&self, _host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        let origin = event.origin;
+        let values = event.data;
+        event.draw.text(
+            "Power Monitor",
+            [origin[0] + 8.0, origin[1] + 3.0],
+            LABEL,
+            false,
+        );
+        for (index, track) in MONITOR_TRACKS.iter().enumerate() {
+            let band = Band::ALL[index];
+            let shown = values.get(band.data_index()).copied().unwrap_or(0);
+            draw_band(event.draw, origin, *track, band, shown.clamp(0, BAND_MAX));
+        }
+        let shown_level = event.data.first().copied().unwrap_or(0);
+        event.draw.text(
+            &format!("Level: {shown_level}"),
+            [origin[0] + 8.0, origin[1] + 41.0],
+            LABEL,
+            false,
+        );
+    }
+
+    /// A press on a slider track becomes its menu button id.
+    fn screen_click(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut ScreenClickEvent<'_>,
+    ) -> Option<i32> {
+        if event.right {
+            return None;
+        }
+        band_at(event.at).map(|(band, value)| band_button(band, value))
+    }
+
+    /// The server side of a slider press: the band is written from the button id.
+    fn menu_button(&self, _host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
+        let Some((band, value)) = band_button_value(event.context.id) else {
+            return;
+        };
+        let before = read_monitor(&Tag::Compound(event.entity.nbt.clone()));
+        let after = before.clone().with_band(band, value);
+        if after == before {
+            return;
+        }
+        let mut saved = Tag::Compound(std::mem::take(&mut event.entity.nbt));
+        write_monitor(&mut saved, &after);
+        if let Tag::Compound(nbt) = saved {
+            event.entity.nbt = nbt;
+        }
+        // The screen redraws from the data slots: write them with the band, not a tick later.
+        event.entity.data = after.menu_data().to_vec();
+    }
+}
+
+/// The monitor's menu Part: its one slot is inert (nothing may go in).
+pub(crate) struct MonitorMenuPart;
+
+#[mod_api::horizon_part]
+impl MenuPart for MonitorMenuPart {
+    fn menu_slot_rules(&self, _host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
+        if event.menu != POWER_MONITOR_MENU || event.container != MenuContainer::Main {
+            return;
+        }
+        if event.slot == 0 {
+            // The one slot exists only because the menu format demands one: nothing goes in.
+            event.may_place = false;
         }
     }
 }
@@ -2672,6 +3091,23 @@ const BLAZING_TYPE: &str = "blazing_generator_block_entity";
 const BLAZING_TYPE_ID: &str = "rftoolspower:blazing_generator_block_entity";
 /// `rftoolspower:blazing_rod` (`BlazingModule.BLAZING_ROD`) — a pure item, carried as content.
 pub(crate) const BLAZING_ROD: &str = "rftoolspower:blazing_rod";
+/// The blazing generator's menu type
+/// (`data/rftoolspower/horizon/menu/blazing_generator_menu.json`): the four rod slots upstream's
+/// `ContainerFactory` declares plus the six data slots the screen draws (the bar's
+/// `[energy/32, capacity/32]` and the four rate labels).
+pub(crate) const BLAZING_MENU: &str = "rftoolspower:blazing_generator_menu";
+/// Upstream's `GuiBlazingGenerator` window (`blazing_generator.gui`'s `size(180, 152)`).
+const BLAZING_SCREEN: [f32; 2] = [180.0, 152.0];
+/// The energy bar's frame in the screen (`energybar { hint(165,7,8,38) }`).
+const BLAZING_BAR: [f32; 4] = [165.0, 7.0, 8.0, 38.0];
+/// The bar's filled height in GUI pixels.
+const BLAZING_BAR_HEIGHT: i32 = 38;
+/// The four rate labels' top-left corners, in slot order: `gen0` (30,7), `gen1` (102,7),
+/// `gen2` (30,43), `gen3` (102,43) from `blazing_generator.gui`.
+const BLAZING_GEN0: [f32; 2] = [30.0, 7.0];
+const BLAZING_GEN1: [f32; 2] = [102.0, 7.0];
+const BLAZING_GEN2: [f32; 2] = [30.0, 43.0];
+const BLAZING_GEN3: [f32; 2] = [102.0, 43.0];
 /// The mod's own item component (`BlazingModule.ITEM_BLAZING_ROD_DATA`), the rod's whole data.
 const ROD_DATA: &str = "rftoolspower:blazing_rod_data";
 /// The block's `working` state (`BlazingGeneratorTileEntity.WORKING`), mirrored from the tick.
@@ -2835,14 +3271,15 @@ pub(crate) fn write_blazing(saved: &mut Tag, state: &Blazing) {
     }
 }
 
-/// The generator's container: four rod slots every face reaches, insert-only, one item each.
+/// The generator's container: four rod slots every face reaches, insert-only, one item each, and
+/// the menu upstream's `DefaultContainerProvider` opens.
 pub(crate) fn blazing_container() -> ModContainer {
     ModContainer {
         slots: BLAZING_SLOTS,
         faces: std::array::from_fn(|_| (0..BLAZING_SLOTS).collect()),
         inputs: (0..BLAZING_SLOTS).collect(),
         outputs: vec![],
-        menu: None,
+        menu: Some(BLAZING_MENU.to_owned()),
     }
 }
 
@@ -2857,6 +3294,58 @@ pub(crate) fn blazing_battery() -> ModEnergyBuffer {
         insert_faces: [false; 6],
         extract_faces: [false; 6],
     }
+}
+
+/// The blazing generator's screen: upstream's `GuiBlazingGenerator` window, its four rod slots at
+/// the `ContainerFactory` pixels and the player inventory at (10, 70).
+pub(crate) fn blazing_screen() -> Screen {
+    Screen {
+        width: BLAZING_SCREEN[0],
+        height: BLAZING_SCREEN[1],
+        slots: vec![
+            Some([10.0, 7.0]),
+            Some([82.0, 7.0]),
+            Some([10.0, 43.0]),
+            Some([82.0, 43.0]),
+        ],
+        inventory_x: 10.0,
+        inventory_y: 70.0,
+        own_labels: false,
+        own_background: false,
+        ..Screen::default()
+    }
+}
+
+/// The GUI line for `/rftoolspower blazeui`: the menu's data slots as the screen draws them (the
+/// bar in short units scaled back to FE, and the four rate labels).
+pub(crate) fn blaze_ui_text(pos: [i32; 3], data: &[i32], t: i64, nonce: Option<&str>) -> String {
+    let energy = data.first().copied().unwrap_or(0).max(0) * MENU_SCALE;
+    let capacity = data.get(1).copied().unwrap_or(0).max(0) * MENU_SCALE;
+    let rates = blazing_rates(data);
+    let suffix = nonce.map_or(String::new(), |nonce| format!(" nonce={nonce}"));
+    format!(
+        "Blazing Generator GUI at {},{},{}: energy={energy} capacity={capacity} \
+         rates={},{},{},{} t={t}{suffix}",
+        pos[0], pos[1], pos[2], rates[0], rates[1], rates[2], rates[3],
+    )
+}
+
+/// The GUI line for the blazing generator at `pos`, or [`NO_BLAZING`].
+pub(crate) fn blaze_ui_line(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    nonce: Option<&str>,
+) -> String {
+    if block_id(&*host, level, pos).as_deref() != Some(BLAZING) {
+        return NO_BLAZING.to_owned();
+    }
+    let Some(entity) = host.block_entity(level, pos) else {
+        return NO_BLAZING.to_owned();
+    };
+    let data = entity.data_slots(&*host).unwrap_or_default();
+    let t = level.game_time(&*host).unwrap_or(0);
+    blaze_ui_text(pos, &data, t, nonce)
 }
 
 /// `BlazingGeneratorTileEntity.handleSendingEnergy`: up to 20,000 FE a tick to every neighbour
@@ -3025,6 +3514,116 @@ pub(crate) fn blazing_status_line(
     )
 }
 
+/// Draw the blazing generator's screen: the energy bar at (165,7) 8 x 38 from the menu's
+/// `[energy/32, capacity/32]`, and the four rate labels at their `hint` corners.
+fn draw_blazing_screen(draw: &mut dyn DrawContext, origin: [f32; 2], data: &[i32]) {
+    let capacity = data.get(1).copied().unwrap_or(0).max(0) * MENU_SCALE;
+    let displayed = displayed_energy(data.first().copied().unwrap_or(0), capacity);
+    let frame = [
+        origin[0] + BLAZING_BAR[0],
+        origin[1] + BLAZING_BAR[1],
+        BLAZING_BAR[2],
+        BLAZING_BAR[3],
+    ];
+    draw.fill(frame, BAR_FRAME);
+    let filled_px = energy_bar_height(displayed, capacity, BLAZING_BAR_HEIGHT);
+    if filled_px > 0 {
+        let filled = f32::from(u16::try_from(filled_px).unwrap_or(0));
+        draw.fill(
+            [
+                frame[0] + 1.0,
+                frame[1] + frame[3] - filled,
+                frame[2] - 2.0,
+                filled,
+            ],
+            BAR_FILL,
+        );
+    }
+    let rates = blazing_rates(data);
+    let corners = [BLAZING_GEN0, BLAZING_GEN1, BLAZING_GEN2, BLAZING_GEN3];
+    for (rate, at) in rates.iter().zip(corners) {
+        draw.text(
+            &rate.to_string(),
+            [origin[0] + at[0], origin[1] + at[1]],
+            LABEL,
+            false,
+        );
+    }
+}
+
+/// Draw the infuser's screen: the energy bar at (165,7) 8 x 38 from the menu's
+/// `[energy/32, capacity/32]` (upstream's `EnergyBar`, `showtext(false)`).
+fn draw_infuser_screen(draw: &mut dyn DrawContext, origin: [f32; 2], data: &[i32]) {
+    let capacity = data.get(1).copied().unwrap_or(0).max(0) * MENU_SCALE;
+    let displayed = displayed_energy(data.first().copied().unwrap_or(0), capacity);
+    let frame = [
+        origin[0] + INFUSER_BAR[0],
+        origin[1] + INFUSER_BAR[1],
+        INFUSER_BAR[2],
+        INFUSER_BAR[3],
+    ];
+    draw.fill(frame, BAR_FRAME);
+    let filled_px = energy_bar_height(displayed, capacity, INFUSER_BAR_HEIGHT);
+    if filled_px > 0 {
+        let filled = f32::from(u16::try_from(filled_px).unwrap_or(0));
+        draw.fill(
+            [
+                frame[0] + 1.0,
+                frame[1] + frame[3] - filled,
+                frame[2] - 2.0,
+                filled,
+            ],
+            BAR_FILL,
+        );
+    }
+}
+
+/// Draw the agitator's screen: the energy bar at (10,7) 8 x 38 from the menu's
+/// `[energy/32, capacity/32]`, the nine lock toggles (their inner face filled when locked) and the
+/// redstone widget at (6,44) with its mode's two-letter caption.
+fn draw_agitator_screen(draw: &mut dyn DrawContext, origin: [f32; 2], data: &[i32]) {
+    let capacity = data.get(1).copied().unwrap_or(0).max(0) * MENU_SCALE;
+    let displayed = displayed_energy(data.first().copied().unwrap_or(0), capacity);
+    let frame = [
+        origin[0] + AGITATOR_BAR[0],
+        origin[1] + AGITATOR_BAR[1],
+        AGITATOR_BAR[2],
+        AGITATOR_BAR[3],
+    ];
+    draw.fill(frame, BAR_FRAME);
+    let filled_px = energy_bar_height(displayed, capacity, AGITATOR_BAR_HEIGHT);
+    if filled_px > 0 {
+        let filled = f32::from(u16::try_from(filled_px).unwrap_or(0));
+        draw.fill(
+            [
+                frame[0] + 1.0,
+                frame[1] + frame[3] - filled,
+                frame[2] - 2.0,
+                filled,
+            ],
+            BAR_FILL,
+        );
+    }
+    let locks = agitator_locks(data);
+    let mode = agitator_redstone(data);
+    for button in AgitatorGuiButton::ALL {
+        let [x, y, w, h] = button.rect();
+        let at = [origin[0] + x, origin[1] + y];
+        draw.fill([at[0], at[1], w, h], BUTTON_FACE);
+        draw.fill([at[0], at[1], w, 1.0], BUTTON_EDGE);
+        match button {
+            AgitatorGuiButton::Lock(slot) => {
+                if locks[slot] {
+                    draw.fill([at[0] + 2.0, at[1] + 2.0, w - 4.0, h - 4.0], LOCK_FILL);
+                }
+            }
+            AgitatorGuiButton::Redstone => {
+                draw.text(mode.short(), [at[0] + 2.0, at[1] + 4.0], LABEL, false);
+            }
+        }
+    }
+}
+
 /// `BaseBlock.getStateForPlacement` with `RotationType.ROTATION`: the front faces the placer.
 /// The event carries the placer's view angles, not its height, so upstream's vertical branches
 /// (placer above → UP, block above the eye → DOWN) are not expressible here and the front is
@@ -3095,6 +3694,14 @@ pub(crate) fn blazing_click(
         return None;
     }
     let Some(held) = held.filter(|stack| stack.count() > 0) else {
+        // An empty hand opens the generator's menu (upstream's `useWithoutItem` opens its GUI);
+        // when there is no menu to open the click still reads the machine out.
+        if let Some(entity) = host.block_entity(level, click.pos)
+            && let Some(player) = host.player(click.player)
+            && player.open_menu(&mut *host, entity).unwrap_or(false)
+        {
+            return Some(InteractionResult::Success);
+        }
         let line = blazing_status_line(host, level, click.pos, None);
         if let Some(player) = host.player(click.player) {
             let _ = player.action_bar(host, Text::literal(line));
@@ -3189,6 +3796,10 @@ pub(crate) fn insert_rod_from_hand(
 
 /// `rftoolspower:blazing_agitator` (`BlazingModule.BLAZING_AGITATOR`).
 pub(crate) const AGITATOR: &str = "rftoolspower:blazing_agitator";
+/// The blazing agitator's menu type (`data/rftoolspower/horizon/menu/blazing_agitator_menu.json`):
+/// upstream's eighteen container slots plus the twelve data slots its screen draws (the bar's
+/// `[energy/32, capacity/32]`, the nine locks and the redstone mode).
+pub(crate) const AGITATOR_MENU: &str = "rftoolspower:blazing_agitator_menu";
 /// Its block entity type, named apart from its block for the reason [`GENERATOR_TYPE`] is.
 const AGITATOR_TYPE: &str = "blazing_agitator_block_entity";
 /// That type's registry id, which a broken agitator's payload names.
@@ -3200,7 +3811,8 @@ const KEY_LOCK: &str = "lock";
 /// What a read where no agitator stands answers.
 const NO_AGITATOR: &str = "No RFTools Power blazing agitator there.";
 
-/// The agitator's container: nine rod slots and nine output slots (upstream's two 3×3 boxes).
+/// The agitator's container: nine rod slots and nine output slots (upstream's two 3×3 boxes), and
+/// the menu upstream's `DefaultContainerProvider` opens.
 pub(crate) fn agitator_container() -> ModContainer {
     let all: Vec<usize> = (0..AGITATOR_SLOTS + AGITATOR_OUTPUTS).collect();
     ModContainer {
@@ -3208,7 +3820,7 @@ pub(crate) fn agitator_container() -> ModContainer {
         faces: std::array::from_fn(|_| all.clone()),
         inputs: (0..AGITATOR_SLOTS).collect(),
         outputs: (AGITATOR_SLOTS..AGITATOR_SLOTS + AGITATOR_OUTPUTS).collect(),
-        menu: None,
+        menu: Some(AGITATOR_MENU.to_owned()),
     }
 }
 
@@ -3224,10 +3836,50 @@ pub(crate) fn agitator_battery() -> ModEnergyBuffer {
     }
 }
 
-/// The agitator's saved state: its store and the nine locks (`saveAdditional` + `AgitatorData`).
+/// Upstream's `GuiBlazingAgitator` window (`blazing_agitator.gui`'s `size(180, 152)`).
+const AGITATOR_SCREEN: [f32; 2] = [180.0, 152.0];
+/// The energy bar's frame in the screen (`energybar { hint(10,7,8,38) }`).
+const AGITATOR_BAR: [f32; 4] = [10.0, 7.0, 8.0, 38.0];
+/// The bar's filled height in GUI pixels.
+const AGITATOR_BAR_HEIGHT: i32 = 38;
+/// A locked toggle's inner face.
+const LOCK_FILL: u32 = 0xFF_80_C0_60;
+
+/// The agitator's screen: upstream's window, its two 3×3 boxes at the `ContainerFactory` pixels
+/// (`box(…, 0, 28, 7, 3, 3)` and `box(…, 9, 117, 7, 3, 3)`) and the player inventory at (10, 70).
+pub(crate) fn agitator_screen() -> Screen {
+    let slots = (0..AGITATOR_SLOTS + AGITATOR_OUTPUTS)
+        .map(|slot| {
+            let (x, y) = if slot < AGITATOR_SLOTS {
+                (28.0, 7.0)
+            } else {
+                (117.0, 7.0)
+            };
+            let index = slot % AGITATOR_SLOTS;
+            Some([
+                x + 18.0 * (index % AGITATOR_COLUMNS) as f32,
+                y + 18.0 * (index / AGITATOR_COLUMNS) as f32,
+            ])
+        })
+        .collect();
+    Screen {
+        width: AGITATOR_SCREEN[0],
+        height: AGITATOR_SCREEN[1],
+        slots,
+        inventory_x: 10.0,
+        inventory_y: 70.0,
+        own_labels: false,
+        own_background: false,
+        ..Screen::default()
+    }
+}
+
+/// The agitator's saved state: its store, the nine locks and the redstone mode
+/// (`saveAdditional` + `AgitatorData` + `BaseBEData.rsMode`).
 pub(crate) fn read_agitator(saved: &Tag) -> Agitator {
     let mut agitator = Agitator {
         energy: clamp_agitator(int(saved, KEY_ENERGY)),
+        rs_mode: read_redstone_mode(saved),
         ..Agitator::default()
     };
     for (slot, locked) in agitator.locks.iter_mut().enumerate() {
@@ -3239,6 +3891,7 @@ pub(crate) fn read_agitator(saved: &Tag) -> Agitator {
 /// Write the agitator back into a saved compound.
 pub(crate) fn write_agitator(saved: &mut Tag, state: &Agitator) {
     set_int(saved, KEY_ENERGY, state.energy);
+    write_redstone_mode(saved, state.rs_mode);
     for (slot, locked) in state.locks.iter().enumerate() {
         set_flag(saved, &format!("{KEY_LOCK}{slot}"), *locked);
     }
@@ -3295,10 +3948,12 @@ fn slot_write(current: RodSlot, model: RodSlot) -> SlotWrite {
 
 /// One agitator tick (`tickServer` → `tickRods`): pay the 10 FE, convert, agitate and move.
 ///
-/// True when the saved payload or a slot moved (the tick's reply decides whether this Part's
-/// edits are applied at all).
+/// `enabled` is the machine's redstone decision (`isMachineEnabled`); `Ignored` (the default)
+/// always runs. True when the saved payload or a slot moved (the tick's reply decides whether
+/// this Part's edits are applied at all).
 pub(crate) fn tick_agitator(
     host: &mut dyn ServerHost,
+    enabled: bool,
     saved: &mut Tag,
     items: &mut Vec<Option<ItemStack>>,
 ) -> bool {
@@ -3312,7 +3967,7 @@ pub(crate) fn tick_agitator(
         std::array::from_fn(|slot| rod_slot(&*host, items[slot].as_ref()));
     let mut outputs: [RodSlot; AGITATOR_OUTPUTS] =
         std::array::from_fn(|slot| rod_slot(&*host, items[AGITATOR_SLOTS + slot].as_ref()));
-    let agitation = state.tick(true, &mut box_rods, &mut outputs);
+    let agitation = state.tick(enabled, &mut box_rods, &mut outputs);
     let mut changed = agitation.changed || state != before;
     for (slot, model) in box_rods.iter().enumerate() {
         let current = rod_slot(&*host, items[slot].as_ref());
@@ -3452,6 +4107,82 @@ pub(crate) fn agitator_status_line(
     )
 }
 
+/// The GUI line for `/rftoolspower agitateui`: the menu's data slots as the screen draws them
+/// (the bar in short units scaled back to FE, the nine locks and the redstone mode).
+pub(crate) fn agitate_ui_text(pos: [i32; 3], data: &[i32], t: i64, nonce: Option<&str>) -> String {
+    let energy = data.first().copied().unwrap_or(0).max(0) * MENU_SCALE;
+    let capacity = data.get(1).copied().unwrap_or(0).max(0) * MENU_SCALE;
+    let locks: String = agitator_locks(data)
+        .iter()
+        .map(|locked| if *locked { '1' } else { '0' })
+        .collect();
+    let mode = agitator_redstone(data);
+    let suffix = nonce.map_or(String::new(), |nonce| format!(" nonce={nonce}"));
+    format!(
+        "Blazing Agitator GUI at {},{},{}: energy={energy} capacity={capacity} locks={locks} \
+         rs={} t={t}{suffix}",
+        pos[0],
+        pos[1],
+        pos[2],
+        mode.command_name(),
+    )
+}
+
+/// The GUI line for the agitator at `pos`, or [`NO_AGITATOR`].
+pub(crate) fn agitate_ui_line(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    nonce: Option<&str>,
+) -> String {
+    if block_id(&*host, level, pos).as_deref() != Some(AGITATOR) {
+        return NO_AGITATOR.to_owned();
+    }
+    let Some(entity) = host.block_entity(level, pos) else {
+        return NO_AGITATOR.to_owned();
+    };
+    let data = entity.data_slots(&*host).unwrap_or_default();
+    let t = level.game_time(&*host).unwrap_or(0);
+    agitate_ui_text(pos, &data, t, nonce)
+}
+
+/// Apply a menu button press to the agitator: a lock toggles or the redstone mode cycles, and the
+/// menu's data slots are rewritten from the new state (the screen redraws from them at once).
+fn apply_agitator_button(_host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
+    let Some(button) = AgitatorGuiButton::from_id(event.context.id) else {
+        return;
+    };
+    let mut saved = Tag::Compound(std::mem::take(&mut event.entity.nbt));
+    let mut state = read_agitator(&saved);
+    agitator_press(&mut state, button);
+    write_agitator(&mut saved, &state);
+    event.entity.data = agitator_menu_data(&state).to_vec();
+    if let Tag::Compound(nbt) = saved {
+        event.entity.nbt = nbt;
+    }
+}
+
+/// The agitator's menu Part: upstream's `itemValid(isValidBlazingRod)` on the box and take-only
+/// output slots.
+pub(crate) struct AgitatorMenuPart;
+
+#[mod_api::horizon_part]
+impl MenuPart for AgitatorMenuPart {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
+        if event.menu != AGITATOR_MENU || event.container != MenuContainer::Main {
+            return;
+        }
+        if event.slot >= AGITATOR_SLOTS {
+            event.may_place = false;
+            return;
+        }
+        // `isValidBlazingRod`: a blaze rod, or a blazing rod that has not been infused yet.
+        let id = event.stack.item().id(host);
+        let fresh_rod = id == BLAZING_ROD && rod_of(event.stack).steps >= ROD_START_STEPS;
+        event.may_place = id == BLAZE_ROD || fresh_rod;
+    }
+}
+
 /// `/rftoolspower agitatelock <pos> <slot> <on|off>`: the GUI's lock checkbox, and the echo.
 pub(crate) fn set_agitator_lock(
     host: &mut dyn ServerHost,
@@ -3542,6 +4273,14 @@ pub(crate) fn agitator_click(
         return None;
     }
     let Some(held) = held.filter(|stack| stack.count() > 0) else {
+        // An empty hand opens the agitator's menu (upstream's `useWithoutItem` opens its GUI);
+        // when there is no menu to open the click still reads the machine out.
+        if let Some(entity) = host.block_entity(level, click.pos)
+            && let Some(player) = host.player(click.player)
+            && player.open_menu(&mut *host, entity).unwrap_or(false)
+        {
+            return Some(InteractionResult::Success);
+        }
         let line = agitator_status_line(host, level, click.pos, None);
         if let Some(player) = host.player(click.player) {
             let _ = player.action_bar(host, Text::literal(line));
@@ -3596,9 +4335,14 @@ const INFUSER_TYPE_ID: &str = "rftoolspower:blazing_infuser_block_entity";
 /// What a read where no infuser stands answers.
 const NO_INFUSER: &str = "No RFTools Power blazing infuser there.";
 
+/// The blazing infuser's menu type (`data/rftoolspower/horizon/menu/blazing_infuser_menu.json`):
+/// upstream's three container slots plus the two data slots its screen draws (the bar's
+/// `[energy/32, capacity/32]`).
+pub(crate) const INFUSER_MENU: &str = "rftoolspower:blazing_infuser_menu";
+
 /// The infuser's container: an input rod slot, an output rod slot and a catalyst slot (upstream's
 /// `specific(BLAZING_ROD).in()`, `.out()` and `getCatalystImprovement != null` — the pin has no
-/// per-slot item predicate, so the tick is what refuses a foreign item).
+/// per-slot item predicate, so the menu Part and the tick are what refuse a foreign item).
 pub(crate) fn infuser_container() -> ModContainer {
     let all: Vec<usize> = (0..INFUSER_SLOTS).collect();
     ModContainer {
@@ -3607,7 +4351,7 @@ pub(crate) fn infuser_container() -> ModContainer {
         // Rod in and catalyst in; only the output slot gives an item back to automation.
         inputs: vec![INFUSER_INPUT, INFUSER_CATALYST],
         outputs: vec![INFUSER_OUTPUT],
-        menu: None,
+        menu: Some(INFUSER_MENU.to_owned()),
     }
 }
 
@@ -3620,6 +4364,28 @@ pub(crate) fn infuser_battery() -> ModEnergyBuffer {
         max_extract: 0,
         insert_faces: [true; 6],
         extract_faces: [false; 6],
+    }
+}
+
+/// Upstream's `GuiBlazingInfuser` window (`blazing_infuser.gui`'s `size(180, 152)`).
+const INFUSER_SCREEN: [f32; 2] = [180.0, 152.0];
+/// The energy bar's frame in the screen (`energybar { hint(165,7,8,38) }`).
+const INFUSER_BAR: [f32; 4] = [165.0, 7.0, 8.0, 38.0];
+/// The bar's filled height in GUI pixels.
+const INFUSER_BAR_HEIGHT: i32 = 38;
+
+/// The infuser's screen: upstream's window, its three slot pixels (`slot(…, 46, 7)`,
+/// `slot(…, 100, 7)` and the catalyst at `46, 25`) and the player inventory at (10, 70).
+pub(crate) fn infuser_screen() -> Screen {
+    Screen {
+        width: INFUSER_SCREEN[0],
+        height: INFUSER_SCREEN[1],
+        slots: vec![Some([46.0, 7.0]), Some([100.0, 7.0]), Some([46.0, 25.0])],
+        inventory_x: 10.0,
+        inventory_y: 70.0,
+        own_labels: false,
+        own_background: false,
+        ..Screen::default()
     }
 }
 
@@ -3808,9 +4574,40 @@ pub(crate) fn infuser_status_line(
     )
 }
 
+/// The GUI line for `/rftoolspower infuserui`: the menu's data slots as the screen draws them
+/// (the bar in short units scaled back to FE).
+pub(crate) fn infuser_ui_text(pos: [i32; 3], data: &[i32], t: i64, nonce: Option<&str>) -> String {
+    let energy = data.first().copied().unwrap_or(0).max(0) * MENU_SCALE;
+    let capacity = data.get(1).copied().unwrap_or(0).max(0) * MENU_SCALE;
+    let suffix = nonce.map_or(String::new(), |nonce| format!(" nonce={nonce}"));
+    format!(
+        "Blazing Infuser GUI at {},{},{}: energy={energy} capacity={capacity} t={t}{suffix}",
+        pos[0], pos[1], pos[2],
+    )
+}
+
+/// The GUI line for the infuser at `pos`, or [`NO_INFUSER`].
+pub(crate) fn infuser_ui_line(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    nonce: Option<&str>,
+) -> String {
+    if block_id(&*host, level, pos).as_deref() != Some(INFUSER) {
+        return NO_INFUSER.to_owned();
+    }
+    let Some(entity) = host.block_entity(level, pos) else {
+        return NO_INFUSER.to_owned();
+    };
+    let data = entity.data_slots(&*host).unwrap_or_default();
+    let t = level.game_time(&*host).unwrap_or(0);
+    infuser_ui_text(pos, &data, t, nonce)
+}
+
 /// `PlayerInteractEvent.RightClickBlock`: an infuser takes every click as its own — a blazing rod
 /// goes into the input slot, a catalyst into the catalyst slot, anything else is refused with a
-/// line, an empty hand reads the machine out — and nothing else acts (upstream opens its GUI).
+/// line, and an empty hand opens its menu (upstream's `useWithoutItem`) or reads the machine out
+/// when there is no menu to open.
 ///
 /// Owned by the global hook for the reason the blazing generator's click is: on an
 /// `iron_block`-template block this pin does not run `BlockPart::use_item_on` for a click carrying
@@ -3825,6 +4622,13 @@ pub(crate) fn infuser_click(
         return None;
     }
     let Some(held) = held.filter(|stack| stack.count() > 0) else {
+        // An empty hand opens the infuser's menu (upstream's `useWithoutItem` opens its GUI).
+        if let Some(entity) = host.block_entity(level, click.pos)
+            && let Some(player) = host.player(click.player)
+            && player.open_menu(&mut *host, entity).unwrap_or(false)
+        {
+            return Some(InteractionResult::Success);
+        }
         let line = infuser_status_line(host, level, click.pos, None);
         if let Some(player) = host.player(click.player) {
             let _ = player.action_bar(host, Text::literal(line));
@@ -3867,6 +4671,27 @@ pub(crate) fn infuser_click(
     Some(InteractionResult::Success)
 }
 
+/// The infuser's menu Part: upstream's `specific(BLAZING_ROD)` on the input, `.out()` on the
+/// output and `getCatalystImprovement != null` on the catalyst.
+pub(crate) struct InfuserMenuPart;
+
+#[mod_api::horizon_part]
+impl MenuPart for InfuserMenuPart {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
+        if event.menu != INFUSER_MENU || event.container != MenuContainer::Main {
+            return;
+        }
+        match event.slot {
+            INFUSER_INPUT => event.may_place = event.stack.item().id(host) == BLAZING_ROD,
+            INFUSER_OUTPUT => event.may_place = false,
+            INFUSER_CATALYST => {
+                event.may_place = Catalyst::of(&event.stack.item().id(host)).is_some();
+            }
+            _ => event.may_place = false,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The command
 // ---------------------------------------------------------------------------
@@ -3876,26 +4701,49 @@ pub(crate) fn infuser_click(
 /// `side` sets a powercell face's mode, `enderlink` is the smart wrench's link and `endermonitor`
 /// (with a mode word) is the ender monitor's GUI picker — the stand-ins for what the port does
 /// not carry.
+/// The mod's command usages: the one list both the declaration and the runner's gate read, so a
+/// declared usage can never be one the runner declines.
+const DECLARED_USAGES: &[&str] = &[
+    "rftoolspower info <pos:block_pos> [nonce:word]",
+    "rftoolspower monitor <pos:block_pos> [nonce:word]",
+    "rftoolspower monitorui <pos:block_pos> [nonce:word]",
+    "rftoolspower powerlevel <pos:block_pos> [nonce:word]",
+    "rftoolspower band <pos:block_pos> <minimum:integer> <maximum:integer>",
+    "rftoolspower cell <pos:block_pos> [nonce:word]",
+    "rftoolspower side <pos:block_pos> <face:word> <mode:word>",
+    "rftoolspower endergenic <pos:block_pos> [nonce:word]",
+    "rftoolspower injector <pos:block_pos> [nonce:word]",
+    "rftoolspower enderlink <pos:block_pos> <destination:block_pos>",
+    "rftoolspower endermonitor <pos:block_pos> <action:word> [nonce:word]",
+    "rftoolspower blazing <pos:block_pos> [nonce:word]",
+    "rftoolspower agitator <pos:block_pos> [nonce:word]",
+    "rftoolspower agitatelock <pos:block_pos> <slot:integer> <lock:word> [nonce:word]",
+    "rftoolspower agitateui <pos:block_pos> [nonce:word]",
+    "rftoolspower infuser <pos:block_pos> [nonce:word]",
+    "rftoolspower dimcell <pos:block_pos> [nonce:word]",
+    "rftoolspower dimui <pos:block_pos> [nonce:word]",
+    "rftoolspower dimside <pos:block_pos> <face:word> <mode:word>",
+    "rftoolspower card [nonce:word]",
+    "rftoolspower redstone-mode <pos:block_pos> <mode:word> [nonce:word]",
+    "rftoolspower blazeui <pos:block_pos> [nonce:word]",
+    "rftoolspower infuserui <pos:block_pos> [nonce:word]",
+];
+
+/// The subcommand word of a usage: the second word of `rftoolspower <name> …`.
+fn subcommand_of(usage: &str) -> &str {
+    usage.split_whitespace().nth(1).unwrap_or("")
+}
+
+/// Whether the runner answers a subcommand word: exactly the declared usages.
+fn known_subcommand(name: &str) -> bool {
+    DECLARED_USAGES
+        .iter()
+        .any(|usage| subcommand_of(usage) == name)
+}
+
+/// Declare the mod's commands from [`DECLARED_USAGES`]: one operator-level command per usage.
 pub(crate) fn declare_commands(commands: &mut Vec<Command>) {
-    for usage in [
-        "rftoolspower info <pos:block_pos> [nonce:word]",
-        "rftoolspower monitor <pos:block_pos> [nonce:word]",
-        "rftoolspower powerlevel <pos:block_pos> [nonce:word]",
-        "rftoolspower band <pos:block_pos> <minimum:integer> <maximum:integer>",
-        "rftoolspower cell <pos:block_pos> [nonce:word]",
-        "rftoolspower side <pos:block_pos> <face:word> <mode:word>",
-        "rftoolspower endergenic <pos:block_pos> [nonce:word]",
-        "rftoolspower injector <pos:block_pos> [nonce:word]",
-        "rftoolspower enderlink <pos:block_pos> <destination:block_pos>",
-        "rftoolspower endermonitor <pos:block_pos> <action:word> [nonce:word]",
-        "rftoolspower blazing <pos:block_pos> [nonce:word]",
-        "rftoolspower agitator <pos:block_pos> [nonce:word]",
-        "rftoolspower agitatelock <pos:block_pos> <slot:integer> <lock:word> [nonce:word]",
-        "rftoolspower infuser <pos:block_pos> [nonce:word]",
-        "rftoolspower dimcell <pos:block_pos> [nonce:word]",
-        "rftoolspower dimside <pos:block_pos> <face:word> <mode:word>",
-        "rftoolspower card [nonce:word]",
-    ] {
+    for usage in DECLARED_USAGES {
         commands.push(Command::op(usage, OPERATOR_LEVEL));
     }
 }
@@ -3953,16 +4801,35 @@ pub(crate) fn status_line(
         .as_ref()
         .map(|stack| (stack.item().id(&*host).to_owned(), infused_of(stack)));
     let t = level.game_time(&*host).unwrap_or(0);
+    let saved = Tag::Compound(saved);
+    // The menu's data slots are what the screen's energy bar draws from; the readout prints the
+    // same numbers so the leg can assert the display against the store.
+    let menu = entity
+        .data_slots(&*host)
+        .map(|slots| {
+            [
+                slots.first().copied().unwrap_or(0),
+                slots.get(1).copied().unwrap_or(0),
+            ]
+        })
+        .unwrap_or([0, 0]);
     generator_line(
         pos,
-        &read_generator(&Tag::Compound(saved)),
-        fuel.as_ref().map(|(item, count)| (item.as_str(), *count)),
-        charge
-            .as_ref()
-            .map(|(item, count, fe, cap)| (item.as_str(), *count, *fe, *cap)),
-        carrier_report
-            .as_ref()
-            .map(|(id, infused)| (id.as_str(), *infused)),
+        &read_generator(&saved),
+        GeneratorReport {
+            fuel: fuel.as_ref().map(|(item, count)| (item.as_str(), *count)),
+            charge: charge
+                .as_ref()
+                .map(|(item, count, fe, cap)| (item.as_str(), *count, *fe, *cap)),
+            carrier: carrier_report
+                .as_ref()
+                .map(|(id, infused)| (id.as_str(), *infused)),
+            redstone: (
+                read_redstone_mode(&saved),
+                power_at(&*host, Some(level), pos),
+            ),
+            menu,
+        },
         t,
         nonce,
     )
@@ -4008,26 +4875,7 @@ pub(crate) fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEv
         ["rftoolspower", name] => *name,
         _ => return Flow::Continue,
     };
-    if !matches!(
-        subcommand,
-        "info"
-            | "monitor"
-            | "powerlevel"
-            | "band"
-            | "cell"
-            | "side"
-            | "dimcell"
-            | "dimside"
-            | "card"
-            | "endergenic"
-            | "injector"
-            | "enderlink"
-            | "endermonitor"
-            | "blazing"
-            | "agitator"
-            | "agitatelock"
-            | "infuser"
-    ) {
+    if !known_subcommand(subcommand) {
         return Flow::Continue;
     }
     if !may_read(event.source.permission()) {
@@ -4060,16 +4908,17 @@ pub(crate) fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEv
     let level = command_level(host, event);
     if level.is_none() {
         let _ = host.commands().feedback(Text::literal(match subcommand {
-            "monitor" | "band" => NO_MONITOR,
+            "monitor" | "monitorui" | "band" => NO_MONITOR,
             "powerlevel" => NO_POWER_LEVEL,
             "cell" | "side" => NO_CELL,
-            "dimcell" | "dimside" => NO_DIM_CELL,
+            "dimcell" | "dimside" | "dimui" => NO_DIM_CELL,
             "endergenic" | "enderlink" => NO_ENDERGENIC,
             "injector" => NO_INJECTOR,
             "endermonitor" => NO_ENDER_MONITOR,
             "blazing" => NO_BLAZING,
-            "agitator" | "agitatelock" => NO_AGITATOR,
-            "infuser" => NO_INFUSER,
+            "blazeui" => NO_BLAZING,
+            "agitator" | "agitatelock" | "agitateui" => NO_AGITATOR,
+            "infuser" | "infuserui" => NO_INFUSER,
             _ => NO_GENERATOR,
         }));
         return Flow::Cancel;
@@ -4080,6 +4929,7 @@ pub(crate) fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEv
     let line = match subcommand {
         "info" => status_line(host, level, *pos, nonce_of(event)),
         "monitor" => monitor_status_line(host, level, *pos, nonce_of(event)),
+        "monitorui" => monitor_ui_line(host, level, *pos, nonce_of(event)),
         "powerlevel" => power_level_status_line(host, level, *pos, nonce_of(event)),
         "cell" => cell_status_line(host, level, *pos, nonce_of(event)),
         "side" => set_side(
@@ -4090,6 +4940,7 @@ pub(crate) fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEv
             word_of(event, "mode").unwrap_or_default(),
         ),
         "dimcell" => dim_cell_status_line(host, level, *pos, nonce_of(event)),
+        "dimui" => dim_ui_line(host, level, *pos, nonce_of(event)),
         "dimside" => set_dim_side(
             host,
             level,
@@ -4100,8 +4951,11 @@ pub(crate) fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEv
         "endergenic" => endergenic_status_line(host, level, *pos, nonce_of(event)),
         "injector" => injector_status_line(host, level, *pos, nonce_of(event)),
         "blazing" => blazing_status_line(host, level, *pos, nonce_of(event)),
+        "blazeui" => blaze_ui_line(host, level, *pos, nonce_of(event)),
         "agitator" => agitator_status_line(host, level, *pos, nonce_of(event)),
+        "agitateui" => agitate_ui_line(host, level, *pos, nonce_of(event)),
         "infuser" => infuser_status_line(host, level, *pos, nonce_of(event)),
+        "infuserui" => infuser_ui_line(host, level, *pos, nonce_of(event)),
         "agitatelock" => set_agitator_lock(
             host,
             level,
@@ -4114,6 +4968,13 @@ pub(crate) fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEv
             None | Some("status") => ender_monitor_status_line(host, level, *pos, nonce_of(event)),
             Some(word) => set_monitor_mode(host, level, *pos, word, nonce_of(event)),
         },
+        "redstone-mode" => set_redstone_mode(
+            host,
+            level,
+            *pos,
+            word_of(event, "mode").unwrap_or_default(),
+            nonce_of(event),
+        ),
         "enderlink" => match event.command.argument("destination") {
             Some(CommandArgumentValue::BlockPos(destination)) => {
                 set_link(host, level, *pos, *destination)
@@ -4178,6 +5039,30 @@ const DIM_COPY_SLOT: usize = 1;
 const DIM_CHARGE_SLOT: usize = 2;
 /// Three slots: the card, the card-copy slot and the charge item.
 const DIM_SLOTS: usize = 3;
+/// The dimensional cell's menu type
+/// (`data/rftoolspower/horizon/menu/dimensional_cell_menu.json`): the three container slots
+/// upstream's `ContainerFactory` declares plus the three data slots the screen draws.
+pub(crate) const DIM_MENU: &str = "rftoolspower:dimensional_cell_menu";
+/// The saved lifetime counters the Stats button clears (upstream keeps `totalInserted` /
+/// `totalExtracted` in memory; a port must save what a button clears).
+const KEY_INSERTED: &str = "inserted";
+const KEY_EXTRACTED: &str = "extracted";
+/// The channel of the card last seen in the link slot, so a card *removal* can unbind while a
+/// restored cell (whose card did not travel) keeps its channel. -2 = never seen.
+const KEY_CARD_SEEN: &str = "card_seen";
+/// The data slots the screen draws, in the menu's order: the bar's per-mille fill, then the two
+/// lifetime counters in kFE.
+const DIM_DATA_BAR: usize = 0;
+const DIM_DATA_INSERTED: usize = 1;
+const DIM_DATA_EXTRACTED: usize = 2;
+/// Upstream's `GuiDimensionalCell.POWERCELL_WIDTH` / `POWERCELL_HEIGHT`.
+const DIM_SCREEN: [f32; 2] = [180.0, 152.0];
+/// The energy bar's frame in the screen (`energyBar.hint(10, 7, 8, 54)`).
+const DIM_BAR: [f32; 4] = [10.0, 7.0, 8.0, 54.0];
+const DIM_BAR_HEIGHT: i32 = 54;
+/// A drawn button's face and its top edge (`0xAARRGGBB`).
+const BUTTON_FACE: u32 = 0xFF_50_50_50;
+const BUTTON_EDGE: u32 = 0xFF_10_10_10;
 
 /// The card's channel id: upstream's `PowerCardData` record with its single int `id`.
 struct PowerCard;
@@ -4394,6 +5279,13 @@ impl EnergyHandler for DimEnergy {
                 let _ = write_dim_cell(host, self.at.level, at, cell.energy, cell.network);
             }
         }
+        add_dim_stat(
+            host,
+            self.at.level,
+            self.at.pos,
+            KEY_INSERTED,
+            i64::from(taken),
+        );
         taken
     }
 
@@ -4508,6 +5400,13 @@ impl BlockEntityPart for DimCellPart {
             *event.reply = BlockEntityTickReply::Unchanged;
             return;
         };
+        // The GUI's slots are the container's other writer (the click is the first): a card that
+        // arrived through the menu links or unbinds the cell and a card in the copy slot receives
+        // the cell's channel, exactly upstream's `onUpdateSlot`.
+        let mut changed = {
+            let items = event.entity.items.as_mut_slice();
+            reconcile_dim_card_slots(items, &mut saved)
+        };
         let own = DimCell {
             tier,
             energy: clamped_dim_energy(tier, int(&saved, KEY_ENERGY)),
@@ -4516,7 +5415,15 @@ impl BlockEntityPart for DimCellPart {
         if let Some(level) = level {
             dim_register(level, pos, own.network);
         }
-        let changed = tick_dim_cell(host, level, pos, own, &mut saved);
+        changed |= tick_dim_cell(host, level, pos, own, &mut saved);
+        // The menu's data slots: the screen's bar and stats draw them and `dimui` prints them.
+        if let Some(level) = level {
+            let data = dim_menu_values(host, level, pos, own, &saved);
+            if event.entity.data != data {
+                event.entity.data = data;
+                changed = true;
+            }
+        }
         if let Tag::Compound(nbt) = saved {
             event.entity.nbt = nbt;
         }
@@ -4537,6 +5444,245 @@ impl BlockEntityPart for DimCellPart {
             *event.reply = BlockEntityTickReply::Unchanged;
         }
     }
+
+    /// The cell's 180 x 152 screen, upstream's `GuiDimensionalCell` window.
+    fn screen(&self, _host: &dyn Host, _event: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(dim_screen())
+    }
+
+    /// The energy bar, the four buttons, the `Link:` label and the counters, from the data slots.
+    fn screen_draw(&self, _host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        draw_dim_screen(event.draw, event.origin, event.data);
+    }
+
+    /// A press on a button becomes its menu button id; a press elsewhere is no button.
+    fn screen_click(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut ScreenClickEvent<'_>,
+    ) -> Option<i32> {
+        if event.right {
+            return None;
+        }
+        DimGuiButton::at(event.at).map(DimGuiButton::id)
+    }
+
+    /// The server side of a button press: every face set, or the stats cleared.
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
+        apply_dim_button(host, event);
+    }
+}
+
+/// Keep the GUI's two card slots in step with the cell the way upstream's `onUpdateSlot` does on
+/// every slot change: a linked card in the link slot binds the cell, a card *removed* from it
+/// unbinds (only when one was seen there, so a restored cell keeps the channel its item
+/// carried), and a card in the copy slot receives the cell's channel.
+fn reconcile_dim_card_slots(items: &mut [Option<ItemStack>], saved: &mut Tag) -> bool {
+    let mut changed = false;
+    let network = int_or(saved, KEY_NETWORK, -1);
+    let seen = int_or(saved, KEY_CARD_SEEN, -2);
+    match items.get(DIM_CARD_SLOT).and_then(Option::as_ref) {
+        Some(card) => {
+            let id = card_network(card);
+            if id >= 0 {
+                if id != network {
+                    set_int(saved, KEY_NETWORK, id);
+                    changed = true;
+                }
+                if seen != id {
+                    set_int(saved, KEY_CARD_SEEN, id);
+                    changed = true;
+                }
+            }
+        }
+        None => {
+            if seen != -2 {
+                if network != -1 {
+                    set_int(saved, KEY_NETWORK, -1);
+                }
+                set_int(saved, KEY_CARD_SEEN, -2);
+                changed = true;
+            }
+        }
+    }
+    let network = int_or(saved, KEY_NETWORK, -1);
+    if let Some(card) = items.get_mut(DIM_COPY_SLOT).and_then(Option::as_mut)
+        && card_network(card) != network
+        && card.set(&PowerCard, network).is_ok()
+    {
+        changed = true;
+    }
+    changed
+}
+
+/// The menu's data slots for a cell: the bar's per-mille fill and the two lifetime counters.
+fn dim_menu_values(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    own: DimCell,
+    saved: &Tag,
+) -> Vec<i32> {
+    let cells = dim_pool(host, level, pos, Some(own));
+    vec![
+        dim_bar_value(dim_stored(&cells), dim_capacity(&cells)),
+        dim_stats_slot(long(saved, KEY_INSERTED)),
+        dim_stats_slot(long(saved, KEY_EXTRACTED)),
+    ]
+}
+
+/// Rewrite the menu's data slots from the block entity's saved state, at the level tick's post
+/// where a container write has just reloaded the block entity and emptied the transient vector.
+fn refresh_dim_menu(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) {
+    let Some(tier) = DimTier::of_block(&block_id(&*host, level, pos).unwrap_or_default()) else {
+        return;
+    };
+    let saved = {
+        let Some(entity) = host.block_entity(level, pos) else {
+            return;
+        };
+        let Some(saved) = entity.data(&*host) else {
+            return;
+        };
+        Tag::Compound(saved)
+    };
+    let own = DimCell {
+        tier,
+        energy: clamped_dim_energy(tier, int(&saved, KEY_ENERGY)),
+        network: int_or(&saved, KEY_NETWORK, -1),
+    };
+    let data = dim_menu_values(host, level, pos, own, &saved);
+    if let Some(entity) = host.block_entity(level, pos) {
+        let _ = entity.set_data_slots(host, data);
+    }
+}
+
+/// Add to one of a cell's lifetime counters (the Stats button's data), keeping the compound.
+fn add_dim_stat(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], key: &str, amount: i64) {
+    if amount <= 0 {
+        return;
+    }
+    let Some(entity) = host.block_entity(level, pos) else {
+        return;
+    };
+    let Some(saved) = entity.data(&*host) else {
+        return;
+    };
+    let mut saved = Tag::Compound(saved);
+    let total = long(&saved, key).saturating_add(amount);
+    set_long(&mut saved, key, total);
+    if let Tag::Compound(data) = saved {
+        let _ = entity.replace_data(host, data);
+    }
+}
+
+/// Apply a menu button press to the cell: the three all-faces buttons and the stats clear
+/// (upstream's `ACTION_SETNONE`/`SETINPUT`/`SETOUTPUT`/`CLEARSTATS`).
+fn apply_dim_button(host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
+    let Some(button) = DimGuiButton::from_id(event.context.id) else {
+        return;
+    };
+    let pos = event.context.pos;
+    let mut saved = Tag::Compound(std::mem::take(&mut event.entity.nbt));
+    match button {
+        DimGuiButton::AllNone => write_sides(&mut saved, dim_all_sides(SideMode::None)),
+        DimGuiButton::AllInput => write_sides(&mut saved, dim_all_sides(SideMode::Input)),
+        DimGuiButton::AllOutput => write_sides(&mut saved, dim_all_sides(SideMode::Output)),
+        DimGuiButton::Stats => {
+            set_long(&mut saved, KEY_INSERTED, 0);
+            set_long(&mut saved, KEY_EXTRACTED, 0);
+        }
+    }
+    // The screen redraws from the data slots: write them with the new state, not a tick later.
+    let data = match in_place_level(host).and_then(|level| {
+        Some((
+            level,
+            DimTier::of_block(&block_id(&*host, level, pos).unwrap_or_default())?,
+        ))
+    }) {
+        Some((level, tier)) => {
+            let own = DimCell {
+                tier,
+                energy: clamped_dim_energy(tier, int(&saved, KEY_ENERGY)),
+                network: int_or(&saved, KEY_NETWORK, -1),
+            };
+            dim_menu_values(host, level, pos, own, &saved)
+        }
+        None => Vec::new(),
+    };
+    event.entity.data = data;
+    if let Tag::Compound(nbt) = saved {
+        event.entity.nbt = nbt;
+    }
+}
+
+/// The cell's menu Part: upstream's `ContainerFactory` item predicates. The two card slots take
+/// a powercell card; the charge slot is generic (the click is what asks for an energy item, as
+/// the menu rule's host is read-only).
+pub(crate) struct DimMenuPart;
+
+#[mod_api::horizon_part]
+impl MenuPart for DimMenuPart {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
+        if event.menu != DIM_MENU || event.container != MenuContainer::Main {
+            return;
+        }
+        if event.slot == DIM_CARD_SLOT || event.slot == DIM_COPY_SLOT {
+            event.may_place = event.stack.item().id(host) == POWERCELL_CARD;
+        }
+    }
+}
+
+/// Draw the cell's screen: the energy bar at `(10,7)` 8 x 54 from data slot 0 (per-mille), the
+/// four buttons, the `Link:` label and the two kFE counters.
+fn draw_dim_screen(draw: &mut dyn DrawContext, origin: [f32; 2], data: &[i32]) {
+    let frame = [
+        origin[0] + DIM_BAR[0],
+        origin[1] + DIM_BAR[1],
+        DIM_BAR[2],
+        DIM_BAR[3],
+    ];
+    draw.fill(frame, BAR_FRAME);
+    let value = data.get(DIM_DATA_BAR).copied().unwrap_or(0);
+    let filled = dim_bar_height(value, DIM_BAR_HEIGHT);
+    if filled > 0 {
+        let filled = f32::from(u16::try_from(filled).unwrap_or(0));
+        draw.fill(
+            [
+                frame[0] + 1.0,
+                frame[1] + frame[3] - filled,
+                frame[2] - 2.0,
+                filled,
+            ],
+            BAR_FILL,
+        );
+    }
+    for button in DimGuiButton::ALL {
+        let [x, y, w, h] = button.rect();
+        draw.fill([origin[0] + x, origin[1] + y, w, h], BUTTON_FACE);
+        draw.fill([origin[0] + x, origin[1] + y, w, 1.0], BUTTON_EDGE);
+        draw.text(
+            button.label(),
+            [origin[0] + x + 2.0, origin[1] + y + 3.0],
+            LABEL,
+            false,
+        );
+    }
+    draw.text("Link:", [origin[0] + 26.0, origin[1] + 30.0], LABEL, false);
+    let inserted = data.get(DIM_DATA_INSERTED).copied().unwrap_or(0);
+    let extracted = data.get(DIM_DATA_EXTRACTED).copied().unwrap_or(0);
+    draw.text(
+        &format!("+{inserted}k"),
+        [origin[0] + 100.0, origin[1] + 27.0],
+        LABEL,
+        false,
+    );
+    draw.text(
+        &format!("-{extracted}k"),
+        [origin[0] + 100.0, origin[1] + 37.0],
+        LABEL,
+        false,
+    );
 }
 
 /// One dimensional-cell tick: push each `OUTPUT` face's per-side budget into its neighbour,
@@ -4608,6 +5754,12 @@ fn tick_dim_cell(
         {
             written = true;
         }
+    }
+    // The lifetime counter the GUI's Stats button clears: what this cell gave out.
+    if moved > 0 {
+        let total = long(saved, KEY_EXTRACTED).saturating_add(moved);
+        set_long(saved, KEY_EXTRACTED, total);
+        written = true;
     }
     written
 }
@@ -4725,6 +5877,48 @@ pub(crate) fn dim_cell_status_line(
     )
 }
 
+/// The GUI's line for `/rftoolspower dimui`: the data slots the screen draws (the bar in
+/// per-mille, the two counters in kFE) and the six faces the buttons set.
+pub(crate) fn dim_ui_text(
+    pos: [i32; 3],
+    data: &[i32],
+    sides: Sides,
+    t: i64,
+    nonce: Option<&str>,
+) -> String {
+    let bar = data.get(DIM_DATA_BAR).copied().unwrap_or(0);
+    let inserted = data.get(DIM_DATA_INSERTED).copied().unwrap_or(0);
+    let extracted = data.get(DIM_DATA_EXTRACTED).copied().unwrap_or(0);
+    let suffix = nonce.map_or(String::new(), |nonce| format!(" nonce={nonce}"));
+    format!(
+        "Dimensional Cell GUI at {},{},{}: bar={bar}/{DIM_BAR_MAX} inserted={inserted}k \
+         extracted={extracted}k sides={} t={t}{suffix}",
+        pos[0],
+        pos[1],
+        pos[2],
+        sides.names(),
+    )
+}
+
+/// The GUI line for the cell at `pos`, or [`NO_DIM_CELL`].
+pub(crate) fn dim_ui_line(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    nonce: Option<&str>,
+) -> String {
+    if DimTier::of_block(&block_id(&*host, level, pos).unwrap_or_default()).is_none() {
+        return NO_DIM_CELL.to_owned();
+    }
+    let Some(entity) = host.block_entity(level, pos) else {
+        return NO_DIM_CELL.to_owned();
+    };
+    let data = entity.data_slots(&*host).unwrap_or_default();
+    let sides = dim_sides(&*host, level, pos);
+    let t = level.game_time(&*host).unwrap_or(0);
+    dim_ui_text(pos, &data, sides, t, nonce)
+}
+
 /// Set one face of a dimensional cell (the stand-in for upstream's smart wrench).
 pub(crate) fn set_dim_side(
     host: &mut dyn ServerHost,
@@ -4780,9 +5974,9 @@ pub(crate) fn set_dim_side(
 /// card-copy slot (slot 1) and has the cell's current channel written onto its own component
 /// (upstream's `onUpdateSlot(1, stack)`), an energy item goes into its charge slot (slot 2,
 /// upstream's `SLOT_CHARGEITEM` — asked of the item's own `ITEM_ENERGY` capability, as the
-/// generator's charge slot asks), an empty hand reads the cell out, anything else is refused. The
-/// channel comes only from a card's typed component — never from a chat command. Which card slot
-/// a click means is [`dim_card_route`]'s rule, the no-GUI stand-in for upstream's two GUI slots.
+/// generator's charge slot asks), an empty hand opens the cell's menu (upstream's GUI), and
+/// anything else is refused. The channel comes only from a card's typed component — never from a
+/// chat command. Which card slot a click means is [`dim_card_route`]'s rule.
 pub(crate) fn dim_cell_click(
     host: &mut dyn ServerHost,
     click: &BlockClick<'_>,
@@ -4791,6 +5985,14 @@ pub(crate) fn dim_cell_click(
     let level = host.level(click.dimension.key().id())?;
     DimTier::of_block(&block_id(&*host, level, click.pos).unwrap_or_default())?;
     let Some(held) = held.filter(|stack| stack.count() > 0) else {
+        // An empty hand opens the cell's menu (upstream's `useWithoutItem` opens its GUI); when
+        // there is no menu to open the click still reads the machine out.
+        if let Some(entity) = host.block_entity(level, click.pos)
+            && let Some(player) = host.player(click.player)
+            && player.open_menu(&mut *host, entity).unwrap_or(false)
+        {
+            return Some(InteractionResult::Success);
+        }
         let line = dim_cell_status_line(host, level, click.pos, None);
         if let Some(player) = host.player(click.player) {
             let _ = player.action_bar(host, Text::literal(line));
@@ -4962,7 +6164,23 @@ pub(crate) fn dim_container() -> ModContainer {
         faces: std::array::from_fn(|_| vec![DIM_CARD_SLOT, DIM_COPY_SLOT, DIM_CHARGE_SLOT]),
         inputs: vec![DIM_CARD_SLOT, DIM_CHARGE_SLOT],
         outputs: vec![DIM_COPY_SLOT, DIM_CHARGE_SLOT],
-        menu: None,
+        menu: Some(DIM_MENU.to_owned()),
+    }
+}
+
+/// The dimensional cell's screen: upstream's 180 x 152 window, its three slots at the
+/// `ContainerFactory` pixels (card 28,8; copy 64,30; charge 64,8) and the player inventory at
+/// (10,70); the engine draws the title and the "Inventory" label as upstream's screen does.
+pub(crate) fn dim_screen() -> Screen {
+    Screen {
+        width: DIM_SCREEN[0],
+        height: DIM_SCREEN[1],
+        slots: vec![Some([28.0, 8.0]), Some([64.0, 30.0]), Some([64.0, 8.0])],
+        inventory_x: 10.0,
+        inventory_y: 70.0,
+        own_labels: false,
+        own_background: false,
+        ..Screen::default()
     }
 }
 
@@ -4974,6 +6192,41 @@ pub(crate) fn dim_container() -> ModContainer {
 pub(crate) struct GeneratorPart {
     queue: Arc<Mutex<ChargeQueue>>,
 }
+
+/// The generator's menu Part: the three slots' admission rules, upstream's `ContainerFactory`
+/// predicates (a valid fuel in slot 0, an energy item in slot 1, the infusion component in slot
+/// 2). The charge slot's energy-item rule cannot be asked here: the menu rule's host is a
+/// read-only `Host` with no item capability, so automation may still put anything there and the
+/// click (which has a mutable host) is the routed path - the injector's recorded limit.
+pub(crate) struct GeneratorMenuPart;
+
+/// The generator's screen: upstream's `coalgenerator.gui` window (180 x 152), the fuel and
+/// charge slots at their `ContainerFactory` pixels (82,24) and (118,24), the infusion carrier one
+/// 36-pixel pitch left of the fuel slot (46,24 - the port's own third slot has no upstream
+/// position), the player inventory at McJtyLib's (10,70), and the energy bar's frame at (10,7),
+/// 8 x 54 (`energybar { hint(10,7,8,54) }`).
+pub(crate) fn generator_screen() -> Screen {
+    Screen {
+        width: 180.0,
+        height: 152.0,
+        slots: vec![Some([82.0, 24.0]), Some([118.0, 24.0]), Some([46.0, 24.0])],
+        inventory_y: 70.0,
+        inventory_x: 10.0,
+        own_labels: false,
+        own_background: false,
+        ..Screen::default()
+    }
+}
+
+/// The energy bar's frame in the screen: upstream's `hint(10, 7, 8, 54)`.
+const ENERGY_BAR: [f32; 4] = [10.0, 7.0, 8.0, 54.0];
+/// The bar's filled height in GUI pixels, as the pure rule takes it.
+const ENERGY_BAR_HEIGHT: i32 = 54;
+
+/// The bar's fill colour and frame colour (`0xAARRGGBB`): a green column on a dark well, as
+/// McJtyLib's energy bar draws its filled portion.
+const BAR_FILL: u32 = 0xFF_3C_C0_3C;
+const BAR_FRAME: u32 = 0xFF_20_20_20;
 
 #[mod_api::horizon_part]
 impl BlockPart for GeneratorPart {
@@ -5019,24 +6272,79 @@ impl BlockEntityPart for GeneratorPart {
         }
         let mut saved = Tag::Compound(std::mem::take(&mut event.entity.nbt));
         let items = &mut event.entity.items;
-        let changed = tick_generator(host, level, pos, &mut saved, items);
+        let mut changed = tick_generator(host, level, pos, &mut saved, items);
+        let energy = int(&saved, KEY_ENERGY);
         if let Tag::Compound(nbt) = saved {
             event.entity.nbt = nbt;
         }
-        // An item in the charge slot needs the level tick's end, where the block entity is back in
-        // the world and its item capability answers. Queue only when the slot is occupied.
+        // The menu's data slots: the screen's energy bar draws them and the info readout prints
+        // them. The wire's value is a short, so they are the store in units of 32. The tick's view
+        // exposes them as a plain field (`ModBlockEntityView.data`), as rftoolsbase's machine does.
+        let data = energy_menu_data(energy, CAPACITY);
+        if event.entity.data != data {
+            event.entity.data = data.to_vec();
+            changed = true;
+        }
+        // The level tick's end: an item in the charge slot needs it (the block entity is back in
+        // the world and its item capability answers), and the menu's transient data slots are
+        // rewritten there after every container write. Every ticking generator queues.
         if let Some(level) = level
-            && event
-                .entity
-                .items
-                .get(CHARGE_SLOT)
-                .is_some_and(Option::is_some)
             && let Ok(mut queue) = self.queue.lock()
         {
             queue.push(level, pos);
         }
         if !changed {
             *event.reply = BlockEntityTickReply::Unchanged;
+        }
+    }
+
+    /// The generator's 180 x 152 screen with its three slots and inventory.
+    fn screen(&self, _host: &dyn Host, _event: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(generator_screen())
+    }
+
+    /// The energy bar of the screen, drawn from the menu's data slots
+    /// `[energy/32, capacity/32]` (upstream's `EnergyBar`, fed here by the menu).
+    fn screen_draw(&self, _host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        let capacity = event.data.get(1).copied().unwrap_or(0).max(0) * MENU_SCALE;
+        let displayed = displayed_energy(event.data.first().copied().unwrap_or(0), capacity);
+        let origin = event.origin;
+        let frame = [
+            origin[0] + ENERGY_BAR[0],
+            origin[1] + ENERGY_BAR[1],
+            ENERGY_BAR[2],
+            ENERGY_BAR[3],
+        ];
+        event.draw.fill(frame, BAR_FRAME);
+        let filled_px = energy_bar_height(displayed, capacity, ENERGY_BAR_HEIGHT);
+        if filled_px > 0 {
+            let filled = f32::from(u16::try_from(filled_px).unwrap_or(0));
+            event.draw.fill(
+                [
+                    frame[0] + 1.0,
+                    frame[1] + frame[3] - filled,
+                    frame[2] - 2.0,
+                    filled,
+                ],
+                BAR_FILL,
+            );
+        }
+    }
+}
+
+#[mod_api::horizon_part]
+impl MenuPart for GeneratorMenuPart {
+    /// The coal generator menu's slot rules: the fuel slot takes a valid fuel, the infusion slot
+    /// the carrier component; the charge slot's energy-item rule is the click's (the read host
+    /// has no item capability).
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
+        if event.menu != GENERATOR_MENU || event.container != MenuContainer::Main {
+            return;
+        }
+        match event.slot {
+            FUEL_SLOT => event.may_place = Fuel::of(&event.stack.item().id(host)).is_some(),
+            UPGRADE_SLOT => event.may_place = event.stack.get(&Infusable).is_some(),
+            _ => {}
         }
     }
 }
@@ -6494,12 +7802,45 @@ impl BlockEntityPart for BlazingPart {
         }
         let mut saved = Tag::Compound(std::mem::take(&mut event.entity.nbt));
         let items = &mut event.entity.items;
-        let changed = tick_blazing(host, level, pos, &mut saved, items);
+        let mut changed = tick_blazing(host, level, pos, &mut saved, items);
+        // The menu's data slots: the screen's bar and four labels draw them and `blazeui` prints
+        // them (upstream's energy handler plus one short listener per rod slot).
+        let data = blazing_menu_data(&read_blazing(&saved)).to_vec();
+        if event.entity.data != data {
+            event.entity.data = data;
+            changed = true;
+        }
         if let Tag::Compound(nbt) = saved {
             event.entity.nbt = nbt;
         }
         if !changed {
             *event.reply = BlockEntityTickReply::Unchanged;
+        }
+    }
+
+    /// The blazing generator's 180 x 152 screen, upstream's `GuiBlazingGenerator` window.
+    fn screen(&self, _host: &dyn Host, _event: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(blazing_screen())
+    }
+
+    /// The energy bar and the four rate labels, from the menu's data slots.
+    fn screen_draw(&self, _host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        draw_blazing_screen(event.draw, event.origin, event.data);
+    }
+}
+
+/// The blazing generator's menu Part: its four rod slots take blazing rods only, upstream's
+/// `itemValid(match(BlazingModule.BLAZING_ROD))`.
+pub(crate) struct BlazingMenuPart;
+
+#[mod_api::horizon_part]
+impl MenuPart for BlazingMenuPart {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
+        if event.menu != BLAZING_MENU || event.container != MenuContainer::Main {
+            return;
+        }
+        if event.slot < BLAZING_SLOTS {
+            event.may_place = event.stack.item().id(host) == BLAZING_ROD;
         }
     }
 }
@@ -6529,6 +7870,8 @@ impl BlockEntityPart for AgitatorPart {
 
     /// One server tick: the 10 FE, the conversion, the agitation and the output box.
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let pos = event.pos;
+        let level = in_place_level(host);
         if event.entity.items.len() != AGITATOR_SLOTS + AGITATOR_OUTPUTS {
             event
                 .entity
@@ -6536,14 +7879,53 @@ impl BlockEntityPart for AgitatorPart {
                 .resize(AGITATOR_SLOTS + AGITATOR_OUTPUTS, None);
         }
         let mut saved = Tag::Compound(std::mem::take(&mut event.entity.nbt));
+        // `isMachineEnabled`: the saved mode against the redstone signal at the block. Ignored (a
+        // fresh machine's mode) always runs, so nothing changes until a widget press sets one.
+        let power = power_at(&*host, level, pos);
+        let enabled = read_agitator(&saved).rs_mode.enabled(power > 0);
         let items = &mut event.entity.items;
-        let changed = tick_agitator(host, &mut saved, items);
+        let mut changed = tick_agitator(host, enabled, &mut saved, items);
+        // The menu's data slots: the screen's bar, locks and redstone widget draw them and
+        // `agitateui` prints them (upstream's energy handler plus its synced values).
+        let data = agitator_menu_data(&read_agitator(&saved)).to_vec();
+        if event.entity.data != data {
+            event.entity.data = data;
+            changed = true;
+        }
         if let Tag::Compound(nbt) = saved {
             event.entity.nbt = nbt;
         }
         if !changed {
             *event.reply = BlockEntityTickReply::Unchanged;
         }
+    }
+
+    /// The agitator's 180 x 152 screen, upstream's `GuiBlazingAgitator` window.
+    fn screen(&self, _host: &dyn Host, _event: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(agitator_screen())
+    }
+
+    /// The energy bar, the nine lock toggles and the redstone widget, from the data slots.
+    fn screen_draw(&self, _host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        draw_agitator_screen(event.draw, event.origin, event.data);
+    }
+
+    /// A press on a toggle or the redstone widget becomes its menu button id; anything else is no
+    /// button.
+    fn screen_click(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut ScreenClickEvent<'_>,
+    ) -> Option<i32> {
+        if event.right {
+            return None;
+        }
+        AgitatorGuiButton::at(event.at).map(AgitatorGuiButton::id)
+    }
+
+    /// The server side of a press: the lock toggle or the redstone cycle.
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
+        apply_agitator_button(host, event);
     }
 }
 
@@ -6593,13 +7975,30 @@ impl BlockEntityPart for InfuserPart {
         }
         let mut saved = Tag::Compound(std::mem::take(&mut event.entity.nbt));
         let items = &mut event.entity.items;
-        let changed = tick_infuser(host, &mut saved, items);
+        let mut changed = tick_infuser(host, &mut saved, items);
+        // The menu's data slots: the screen's bar draws them and `infuserui` prints them
+        // (upstream's energy handler).
+        let data = infuser_menu_data(&read_infuser(&saved)).to_vec();
+        if event.entity.data != data {
+            event.entity.data = data;
+            changed = true;
+        }
         if let Tag::Compound(nbt) = saved {
             event.entity.nbt = nbt;
         }
         if !changed {
             *event.reply = BlockEntityTickReply::Unchanged;
         }
+    }
+
+    /// The infuser's 180 x 152 screen, upstream's `GuiBlazingInfuser` window.
+    fn screen(&self, _host: &dyn Host, _event: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(infuser_screen())
+    }
+
+    /// The energy bar at (165,7) 8 x 38, from the menu's `[energy/32, capacity/32]`.
+    fn screen_draw(&self, _host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        draw_infuser_screen(event.draw, event.origin, event.data);
     }
 }
 
@@ -6638,7 +8037,28 @@ mod tests {
             std::array::from_fn(|_| vec![FUEL_SLOT, CHARGE_SLOT, UPGRADE_SLOT]),
             "automation reaches every slot from every face: there is no side configuration"
         );
-        assert_eq!(container.menu, None, "no GUI in this slice");
+        assert_eq!(
+            container.menu,
+            Some(GENERATOR_MENU.to_owned()),
+            "the container names its menu type (data/rftoolspower/horizon/menu/coal_generator_menu.json)"
+        );
+    }
+
+    #[test]
+    fn the_generator_screen_is_upstreams_window_with_its_three_slots() {
+        let screen = generator_screen();
+        assert_eq!(
+            (screen.width, screen.height),
+            (180.0, 152.0),
+            "coalgenerator.gui"
+        );
+        assert_eq!(
+            screen.slots,
+            vec![Some([82.0, 24.0]), Some([118.0, 24.0]), Some([46.0, 24.0]),],
+            "the fuel and charge slots at their ContainerFactory pixels; the carrier one pitch left"
+        );
+        assert_eq!((screen.inventory_x, screen.inventory_y), (10.0, 70.0));
+        assert!(!screen.own_labels && !screen.own_background);
     }
 
     #[test]
@@ -6718,33 +8138,94 @@ mod tests {
             generator_line(
                 [0, 100, 0],
                 &state,
-                Some(("minecraft:coal", 4)),
-                Some(("rftoolspower:cell1", 1, 98_000, true)),
-                None,
+                GeneratorReport {
+                    fuel: Some(("minecraft:coal", 4)),
+                    charge: Some(("rftoolspower:cell1", 1, 98_000, true)),
+                    carrier: None,
+                    redstone: (RedstoneMode::Ignored, 0),
+                    menu: [60, 15_625],
+                },
                 324,
                 Some("1")
             ),
-            "Coal Generator at 0,100,0: 1940/500000 FE (burning 503/600 ticks, lit true, fuel \
-             minecraft:coal x4, charge rftoolspower:cell1 x1 (98000 FE, cap=yes), carrier empty, \
-             infused 0 factor 0.000 rf 60, t=324 nonce=1)"
+            "Coal Generator at 0,100,0: 1940/500000 FE (burning 503/600 ticks, lit true, redstone \
+             ignored power 0, fuel minecraft:coal x4, charge rftoolspower:cell1 x1 (98000 FE, \
+             cap=yes), carrier empty, infused 0 factor 0.000 rf 60, menu 1920/500000 slots \
+             60,15625, t=324 nonce=1)"
         );
         assert_eq!(
-            generator_line([200, 101, 0], &Generator::new(), None, None, None, 7, None),
-            "Coal Generator at 200,101,0: 0/500000 FE (burning 0/0 ticks, lit false, fuel empty, \
-             charge empty, carrier empty, infused 0 factor 0.000 rf 60, t=7)"
+            generator_line(
+                [200, 101, 0],
+                &Generator::new(),
+                GeneratorReport {
+                    fuel: None,
+                    charge: None,
+                    carrier: None,
+                    redstone: (RedstoneMode::Ignored, 0),
+                    menu: [0, 15_625],
+                },
+                7,
+                None
+            ),
+            "Coal Generator at 200,101,0: 0/500000 FE (burning 0/0 ticks, lit false, redstone \
+             ignored power 0, fuel empty, charge empty, carrier empty, infused 0 factor 0.000 rf \
+             60, menu 0/500000 slots 0,15625, t=7)"
         );
         assert_eq!(
             generator_line(
                 [201, 101, 0],
                 &Generator::new(),
-                None,
-                None,
-                Some(("rftoolspower:power_core1", 128)),
+                GeneratorReport {
+                    fuel: None,
+                    charge: None,
+                    carrier: Some(("rftoolspower:power_core1", 128)),
+                    redstone: (RedstoneMode::Ignored, 0),
+                    menu: [7_812, 15_625],
+                },
                 9,
                 None
             ),
-            "Coal Generator at 201,101,0: 0/500000 FE (burning 0/0 ticks, lit false, fuel empty, \
-             charge empty, carrier rftoolspower:power_core1, infused 128 factor 0.500 rf 90, t=9)"
+            "Coal Generator at 201,101,0: 0/500000 FE (burning 0/0 ticks, lit false, redstone \
+             ignored power 0, fuel empty, charge empty, carrier rftoolspower:power_core1, infused \
+             128 factor 0.500 rf 90, menu 249984/500000 slots 7812,15625, t=9)"
+        );
+        // The lit field is upstream's isWorking(): burning AND enabled. An `Off` machine
+        // under a 15 signal is burning but not lit.
+        assert_eq!(
+            generator_line(
+                [202, 101, 0],
+                &state,
+                GeneratorReport {
+                    fuel: None,
+                    charge: None,
+                    carrier: None,
+                    redstone: (RedstoneMode::Off, 15),
+                    menu: [60, 15_625],
+                },
+                11,
+                None
+            ),
+            "Coal Generator at 202,101,0: 1940/500000 FE (burning 503/600 ticks, lit false, \
+             redstone off power 15, fuel empty, charge empty, carrier empty, infused 0 factor \
+             0.000 rf 60, menu 1920/500000 slots 60,15625, t=11)"
+        );
+    }
+
+    #[test]
+    fn the_redstone_mode_round_trips_through_the_saved_compound() {
+        let mut saved = compound();
+        assert_eq!(
+            read_redstone_mode(&saved),
+            RedstoneMode::Ignored,
+            "a fresh machine is ignored"
+        );
+        write_redstone_mode(&mut saved, RedstoneMode::On);
+        assert_eq!(read_redstone_mode(&saved), RedstoneMode::On);
+        set_text(&mut saved, KEY_RS_MODE, "maybe");
+        assert_eq!(
+            read_redstone_mode(&saved),
+            RedstoneMode::Ignored,
+            "a doctored name is the default"
         );
     }
 
@@ -6898,6 +8379,61 @@ mod tests {
         assert_eq!(parse_monitor_state("rftoolspower:power_monitor"), None);
     }
 
+    #[test]
+    fn the_monitor_menu_is_one_inert_slot_and_three_data_slots() {
+        let container = monitor_container();
+        assert_eq!(
+            container.slots, 1,
+            "upstream has no container slot; the pin demands at least one"
+        );
+        assert_eq!(
+            container.faces,
+            std::array::from_fn(|_| Vec::<usize>::new()),
+            "no face reaches the slot: automation can never fill it"
+        );
+        assert!(container.inputs.is_empty(), "nothing may be inserted");
+        assert!(container.outputs.is_empty(), "nothing may be taken");
+        assert_eq!(
+            container.menu,
+            Some(POWER_MONITOR_MENU.to_owned()),
+            "the block names its menu (data/rftoolspower/horizon/menu/power_monitor_menu.json)"
+        );
+    }
+
+    #[test]
+    fn the_monitor_screen_is_upstreams_window_with_a_hidden_slot() {
+        let screen = monitor_screen();
+        assert_eq!(
+            (screen.width, screen.height),
+            (256.0, 50.0),
+            "GuiPowerMonitor's imageWidth/imageHeight"
+        );
+        assert_eq!(screen.slots, vec![None], "the one container slot is hidden");
+        assert_eq!(
+            (screen.inventory_x, screen.inventory_y),
+            (8.0, 84.0),
+            "GenericGuiContainer draws the player inventory at vanilla's position"
+        );
+        assert!(screen.own_labels, "the screen draws Min:/Max: itself");
+        assert!(
+            !screen.own_background,
+            "the engine's plain panel is upstream's"
+        );
+    }
+
+    #[test]
+    fn the_monitor_ui_line_is_the_data_slots_the_screen_draws() {
+        assert_eq!(
+            monitor_ui_text([302, 101, 560], &[3, 40, 60], 1234, Some("7")),
+            "Power Monitor GUI at 302,101,560: level=3 min=40 max=60 t=1234 nonce=7"
+        );
+        assert_eq!(
+            monitor_ui_text([302, 101, 560], &[], 5, None),
+            "Power Monitor GUI at 302,101,560: level=0 min=0 max=0 t=5",
+            "an empty data vector (before the first tick) reads as zeroes"
+        );
+    }
+
     // --- the power level ---------------------------------------------------
 
     #[test]
@@ -6962,10 +8498,21 @@ mod tests {
     }
 
     #[test]
-    fn the_commands_are_the_seventeen_the_harness_types() {
+    fn the_commands_are_the_twenty_three_the_harness_types() {
         let mut commands = Vec::new();
         declare_commands(&mut commands);
-        assert_eq!(commands.len(), 17);
+        assert_eq!(commands.len(), 23);
+        for usage in DECLARED_USAGES {
+            let word = subcommand_of(usage);
+            assert!(
+                known_subcommand(word),
+                "the runner declines the declared subcommand {word}"
+            );
+            assert!(
+                commands.iter().any(|command| command.usage == *usage),
+                "the declared usage is missing: {usage}"
+            );
+        }
         assert_eq!(
             commands[0].usage, "rftoolspower info <pos:block_pos> [nonce:word]",
             "the generator readout stays as it was"
@@ -6975,55 +8522,75 @@ mod tests {
             "rftoolspower monitor <pos:block_pos> [nonce:word]"
         );
         assert_eq!(
-            commands[2].usage, "rftoolspower powerlevel <pos:block_pos> [nonce:word]",
+            commands[2].usage, "rftoolspower monitorui <pos:block_pos> [nonce:word]",
+            "the monitor's menu data slots, what its screen draws"
+        );
+        assert_eq!(
+            commands[3].usage, "rftoolspower powerlevel <pos:block_pos> [nonce:word]",
             "the power level's readout"
         );
         assert_eq!(
-            commands[3].usage,
+            commands[4].usage,
             "rftoolspower band <pos:block_pos> <minimum:integer> <maximum:integer>",
             "the band is set the way upstream's GUI sliders set it"
         );
         assert_eq!(
-            commands[4].usage, "rftoolspower cell <pos:block_pos> [nonce:word]",
+            commands[5].usage, "rftoolspower cell <pos:block_pos> [nonce:word]",
             "the cell's readout"
         );
         assert_eq!(
-            commands[5].usage, "rftoolspower side <pos:block_pos> <face:word> <mode:word>",
+            commands[6].usage, "rftoolspower side <pos:block_pos> <face:word> <mode:word>",
             "the side mode is set the way the smart wrench toggles it"
         );
         assert_eq!(
-            commands[6].usage, "rftoolspower endergenic <pos:block_pos> [nonce:word]",
+            commands[7].usage, "rftoolspower endergenic <pos:block_pos> [nonce:word]",
             "the endergenic's readout"
         );
         assert_eq!(
-            commands[7].usage, "rftoolspower injector <pos:block_pos> [nonce:word]",
+            commands[8].usage, "rftoolspower injector <pos:block_pos> [nonce:word]",
             "the pearl injector's readout"
         );
         assert_eq!(
-            commands[8].usage, "rftoolspower enderlink <pos:block_pos> <destination:block_pos>",
+            commands[9].usage, "rftoolspower enderlink <pos:block_pos> <destination:block_pos>",
             "the wrench's link, as a command"
         );
         assert_eq!(
-            commands[9].usage,
+            commands[10].usage,
             "rftoolspower endermonitor <pos:block_pos> <action:word> [nonce:word]",
             "the monitor's readout is `status <nonce>`; a mode word sets its GUI picker"
         );
         assert_eq!(
-            commands[10].usage, "rftoolspower blazing <pos:block_pos> [nonce:word]",
+            commands[11].usage, "rftoolspower blazing <pos:block_pos> [nonce:word]",
             "the blazing generator's readout"
         );
         assert_eq!(
-            commands[11].usage, "rftoolspower agitator <pos:block_pos> [nonce:word]",
+            commands[12].usage, "rftoolspower agitator <pos:block_pos> [nonce:word]",
             "the agitator's readout"
         );
         assert_eq!(
-            commands[12].usage,
+            commands[13].usage,
             "rftoolspower agitatelock <pos:block_pos> <slot:integer> <lock:word> [nonce:word]",
             "the GUI's lock checkbox, as a command"
         );
         assert_eq!(
-            commands[13].usage, "rftoolspower infuser <pos:block_pos> [nonce:word]",
+            commands[14].usage, "rftoolspower agitateui <pos:block_pos> [nonce:word]",
+            "the agitator's GUI data slots, what its screen draws"
+        );
+        assert_eq!(
+            commands[15].usage, "rftoolspower infuser <pos:block_pos> [nonce:word]",
             "the infuser's readout"
+        );
+        assert_eq!(
+            commands[17].usage, "rftoolspower dimui <pos:block_pos> [nonce:word]",
+            "the dimensional cell's GUI data slots, what its screen draws"
+        );
+        assert_eq!(
+            commands[21].usage, "rftoolspower blazeui <pos:block_pos> [nonce:word]",
+            "the blazing generator's GUI data slots, what its screen draws"
+        );
+        assert_eq!(
+            commands[22].usage, "rftoolspower infuserui <pos:block_pos> [nonce:word]",
+            "the infuser's GUI data slots, what its screen draws"
         );
         for command in &commands {
             assert_eq!(command.level, OPERATOR_LEVEL);
@@ -7361,6 +8928,51 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_generators_item_slots_ride_beside_its_store() {
+        let charge = Tag::compound([
+            ("id", Tag::String("rftoolspower:cell1".into())),
+            ("count", Tag::Int(1)),
+        ]);
+        let carrier = Tag::compound([
+            ("id", Tag::String("rftoolspower:power_core1".into())),
+            ("count", Tag::Int(1)),
+        ]);
+        let mut saved = Compound::new();
+        saved.insert(KEY_ENERGY.into(), Tag::Int(500_000));
+        saved.insert(KEY_CHARGE_ITEM.into(), charge.clone());
+        saved.insert(KEY_CARRIER_ITEM.into(), carrier.clone());
+        let patch = Tag::Compound(generator_drop_patch(&saved, None));
+        let Some(Tag::Compound(data)) = patch.get(BLOCK_ENTITY_DATA) else {
+            panic!("the patch names the vanilla component");
+        };
+        let data = Tag::Compound(data.clone());
+        assert_eq!(data.get("id"), Some(&Tag::String(GENERATOR_TYPE_ID.into())));
+        assert_eq!(int(&data, KEY_ENERGY), 500_000, "the store rides too");
+        assert_eq!(
+            data.get(KEY_CHARGE_ITEM),
+            Some(&charge),
+            "the charge slot's whole stack rides beside the store"
+        );
+        assert_eq!(
+            data.get(KEY_CARRIER_ITEM),
+            Some(&carrier),
+            "the infusion slot's whole stack rides beside the store"
+        );
+        // Empty slots: no item keys at all (the differential).
+        let mut plain_saved = Compound::new();
+        plain_saved.insert(KEY_ENERGY.into(), Tag::Int(3_000));
+        let plain = Tag::Compound(generator_drop_patch(&plain_saved, None));
+        let Some(Tag::Compound(plain_data)) = plain.get(BLOCK_ENTITY_DATA) else {
+            panic!("the patch names the vanilla component");
+        };
+        assert_eq!(Tag::Compound(plain_data.clone()).get(KEY_CHARGE_ITEM), None);
+        assert_eq!(
+            Tag::Compound(plain_data.clone()).get(KEY_CARRIER_ITEM),
+            None
+        );
+    }
+
+    #[test]
     fn a_cell3_store_rides_on_its_own_block_entity_type() {
         assert_eq!(cell_type_id(Tier::One), CELL1_TYPE_ID);
         assert_eq!(cell_type_id(Tier::Two), CELL2_TYPE_ID);
@@ -7433,7 +9045,60 @@ mod tests {
             std::array::from_fn(|_| vec![DIM_CARD_SLOT, DIM_COPY_SLOT, DIM_CHARGE_SLOT]),
             "automation reaches all three slots from every face"
         );
-        assert_eq!(container.menu, None, "no GUI in this slice");
+        assert_eq!(
+            container.menu,
+            Some(DIM_MENU.to_owned()),
+            "the block names its menu (data/rftoolspower/horizon/menu/dimensional_cell_menu.json)"
+        );
+    }
+
+    #[test]
+    fn the_dim_screen_is_upstreams_window_with_three_slots() {
+        let screen = dim_screen();
+        assert_eq!(
+            (screen.width, screen.height),
+            (180.0, 152.0),
+            "GuiDimensionalCell's POWERCELL_WIDTH/POWERCELL_HEIGHT"
+        );
+        assert_eq!(
+            screen.slots,
+            vec![Some([28.0, 8.0]), Some([64.0, 30.0]), Some([64.0, 8.0])],
+            "ContainerFactory's card (28,8), copy (64,30) and charge (64,8)"
+        );
+        assert_eq!(
+            (screen.inventory_x, screen.inventory_y),
+            (10.0, 70.0),
+            "playerSlots(10, 70)"
+        );
+        assert!(
+            !screen.own_labels,
+            "the engine draws the title and the Inventory label, as upstream's screen does"
+        );
+        assert!(
+            !screen.own_background,
+            "the engine's plain panel is upstream's"
+        );
+    }
+
+    #[test]
+    fn the_dim_ui_line_is_the_data_slots_the_screen_draws() {
+        assert_eq!(
+            dim_ui_text(
+                [302, 101, 600],
+                &[500, 5, 9],
+                dim_all_sides(SideMode::Input),
+                77,
+                Some("3")
+            ),
+            "Dimensional Cell GUI at 302,101,600: bar=500/1000 inserted=5k extracted=9k \
+             sides=input,input,input,input,input,input t=77 nonce=3"
+        );
+        assert_eq!(
+            dim_ui_text([302, 101, 600], &[], Sides::fresh(), 5, None),
+            "Dimensional Cell GUI at 302,101,600: bar=0/1000 inserted=0k extracted=0k \
+             sides=none,none,none,none,none,none t=5",
+            "an empty data vector (before the first tick) reads as zeroes"
+        );
     }
 
     #[test]
@@ -7760,10 +9425,81 @@ mod tests {
             "a hopper feeds every slot"
         );
         assert!(container.outputs.is_empty(), "nothing is ever taken out");
-        assert_eq!(container.menu, None, "no GUI in this slice");
+        assert_eq!(
+            container.menu,
+            Some(BLAZING_MENU.to_owned()),
+            "the block names its GUI's menu (data/rftoolspower/horizon/menu/blazing_generator_menu.json)"
+        );
         for face in container.faces {
             assert_eq!(face, vec![0, 1, 2, 3], "every face reaches the four slots");
         }
+    }
+
+    #[test]
+    fn the_blazing_screen_is_upstreams_window_with_four_rod_slots() {
+        let screen = blazing_screen();
+        assert_eq!(
+            (screen.width, screen.height),
+            (180.0, 152.0),
+            "blazing_generator.gui's size(180, 152)"
+        );
+        let expected = [
+            Some([10.0, 7.0]),
+            Some([82.0, 7.0]),
+            Some([10.0, 43.0]),
+            Some([82.0, 43.0]),
+        ];
+        assert_eq!(screen.slots, expected);
+        assert_eq!(
+            (screen.inventory_x, screen.inventory_y),
+            (10.0, 70.0),
+            "playerSlots(10, 70)"
+        );
+        assert!(
+            !screen.own_labels,
+            "the engine draws the title and the Inventory label, as upstream's screen does"
+        );
+        assert!(
+            !screen.own_background,
+            "the engine's plain panel is upstream's"
+        );
+    }
+
+    #[test]
+    fn the_blaze_ui_line_is_the_data_slots_the_screen_draws() {
+        let data = [3125, 31250, 60, 10, 0, 0];
+        assert_eq!(
+            blaze_ui_text([302, 101, 150], &data, 77, Some("3")),
+            "Blazing Generator GUI at 302,101,150: energy=100000 capacity=1000000 \
+             rates=60,10,0,0 t=77 nonce=3"
+        );
+        assert_eq!(
+            blaze_ui_text([302, 101, 150], &[], 5, None),
+            "Blazing Generator GUI at 302,101,150: energy=0 capacity=0 rates=0,0,0,0 t=5",
+            "an empty data vector (before the first tick) reads as zeroes"
+        );
+    }
+
+    #[test]
+    fn the_agitate_ui_line_is_the_data_slots_the_screen_draws() {
+        let mut data = agitator_menu_data(&Agitator {
+            energy: 30_000,
+            ..Agitator::default()
+        });
+        data[2] = 1;
+        data[6] = 1;
+        data[11] = RedstoneMode::Off.ordinal();
+        assert_eq!(
+            agitate_ui_text([302, 101, 150], &data, 77, Some("4")),
+            "Blazing Agitator GUI at 302,101,150: energy=29984 capacity=49984 \
+             locks=100010000 rs=off t=77 nonce=4"
+        );
+        assert_eq!(
+            agitate_ui_text([302, 101, 150], &[], 5, None),
+            "Blazing Agitator GUI at 302,101,150: energy=0 capacity=0 locks=000000000 \
+             rs=ignored t=5",
+            "an empty data vector (before the first tick) reads as a fresh machine"
+        );
     }
 
     #[test]
@@ -7921,7 +9657,84 @@ mod tests {
             std::array::from_fn(|_| (0..18).collect::<Vec<usize>>()),
             "automation reaches the box from every face, as upstream's ITEMS_AUTOMATION does"
         );
-        assert_eq!(container.menu, None, "no GUI in this slice");
+        assert_eq!(
+            container.menu,
+            Some(AGITATOR_MENU.to_owned()),
+            "the container names its menu type \
+             (data/rftoolspower/horizon/menu/blazing_agitator_menu.json)"
+        );
+    }
+
+    #[test]
+    fn the_agitator_screen_is_upstreams_window_with_eighteen_slots() {
+        let screen = agitator_screen();
+        assert_eq!(
+            (screen.width, screen.height),
+            (180.0, 152.0),
+            "blazing_agitator.gui's size(180, 152)"
+        );
+        let inputs: Vec<Option<[f32; 2]>> = (0..9)
+            .map(|slot| {
+                Some([
+                    28.0 + 18.0 * (slot % 3) as f32,
+                    7.0 + 18.0 * (slot / 3) as f32,
+                ])
+            })
+            .collect();
+        let outputs: Vec<Option<[f32; 2]>> = (0..9)
+            .map(|slot| {
+                Some([
+                    117.0 + 18.0 * (slot % 3) as f32,
+                    7.0 + 18.0 * (slot / 3) as f32,
+                ])
+            })
+            .collect();
+        let expected: Vec<Option<[f32; 2]>> = inputs.into_iter().chain(outputs).collect();
+        assert_eq!(
+            screen.slots, expected,
+            "box(…, 0, 28, 7, 3, 3) then box(…, 9, 117, 7, 3, 3)"
+        );
+        assert_eq!(
+            (screen.inventory_x, screen.inventory_y),
+            (10.0, 70.0),
+            "playerSlots(10, 70)"
+        );
+        assert!(
+            !screen.own_labels,
+            "the engine draws the title and the Inventory label, as upstream's screen does"
+        );
+        assert!(
+            !screen.own_background,
+            "the engine's plain panel is upstream's"
+        );
+    }
+
+    #[test]
+    fn the_infuser_screen_is_upstreams_window_with_three_slots() {
+        let screen = infuser_screen();
+        assert_eq!(
+            (screen.width, screen.height),
+            (180.0, 152.0),
+            "blazing_infuser.gui's size(180, 152)"
+        );
+        assert_eq!(
+            screen.slots,
+            vec![Some([46.0, 7.0]), Some([100.0, 7.0]), Some([46.0, 25.0])],
+            "slot(…, 46, 7), slot(…, 100, 7) and the catalyst at 46, 25"
+        );
+        assert_eq!(
+            (screen.inventory_x, screen.inventory_y),
+            (10.0, 70.0),
+            "playerSlots(10, 70)"
+        );
+        assert!(
+            !screen.own_labels,
+            "the engine draws the title and the Inventory label, as upstream's screen does"
+        );
+        assert!(
+            !screen.own_background,
+            "the engine's plain panel is upstream's"
+        );
     }
 
     #[test]
@@ -7943,8 +9756,14 @@ mod tests {
     #[test]
     fn the_agitators_store_and_locks_read_back_from_the_compound_it_wrote() {
         let mut saved = compound();
+        assert_eq!(
+            read_agitator(&saved).rs_mode,
+            RedstoneMode::Ignored,
+            "a fresh machine is redstone-ignored (McJtyLib's BaseBEData default)"
+        );
         let mut state = Agitator {
             energy: 4_321,
+            rs_mode: RedstoneMode::On,
             ..Agitator::default()
         };
         state.locks[0] = true;
@@ -8059,6 +9878,7 @@ mod tests {
             vec![
                 "rftoolspower agitator <pos:block_pos> [nonce:word]",
                 "rftoolspower agitatelock <pos:block_pos> <slot:integer> <lock:word> [nonce:word]",
+                "rftoolspower agitateui <pos:block_pos> [nonce:word]",
             ]
         );
     }
@@ -8082,7 +9902,12 @@ mod tests {
             std::array::from_fn(|_| (0..INFUSER_SLOTS).collect::<Vec<usize>>()),
             "every face reaches all three slots, as upstream's ITEMS_AUTOMATION does"
         );
-        assert_eq!(container.menu, None, "no GUI in this slice");
+        assert_eq!(
+            container.menu,
+            Some(INFUSER_MENU.to_owned()),
+            "the container names its menu type \
+             (data/rftoolspower/horizon/menu/blazing_infuser_menu.json)"
+        );
     }
 
     #[test]
@@ -8172,6 +9997,19 @@ mod tests {
     }
 
     #[test]
+    fn the_infuser_ui_line_is_the_energy_bar_it_draws() {
+        assert_eq!(
+            infuser_ui_text([302, 101, 190], &[1_234, 1_562], 9_003, Some("n4")),
+            "Blazing Infuser GUI at 302,101,190: energy=39488 capacity=49984 t=9003 nonce=n4"
+        );
+        assert_eq!(
+            infuser_ui_text([0, 0, 0], &[], 0, None),
+            "Blazing Infuser GUI at 0,0,0: energy=0 capacity=0 t=0",
+            "before the first tick the menu has sent no data"
+        );
+    }
+
+    #[test]
     fn an_infuser_slot_is_named_with_its_count() {
         assert_eq!(
             slot_description("minecraft:nether_star", 3),
@@ -8195,7 +10033,11 @@ mod tests {
             .collect();
         assert_eq!(
             infuser,
-            vec!["rftoolspower infuser <pos:block_pos> [nonce:word]"]
+            vec![
+                "rftoolspower infuser <pos:block_pos> [nonce:word]",
+                "rftoolspower infuserui <pos:block_pos> [nonce:word]",
+            ],
+            "the readout and the GUI's data slots"
         );
     }
 

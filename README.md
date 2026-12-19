@@ -4,7 +4,7 @@
 
 A Horizon port of [RFTools Power](https://github.com/McJtyMods/RFToolsPower) 1.21-7.0.6
 (Minecraft Java 1.21.1 NeoForge), rewritten for Horizon 26.3 at the campaign pin
-`0a875da91dbb0fdcb7ba8c42c11341aa229af51a` / horizon-mixins `e59da909…`. Package **0.1.14**.
+`7ec3f5b46c2cd06bff377e8080bffef3e7edff19` / horizon-mixins `e59da909…`. Package **0.1.37**.
 
 Ten families so far (slice 14 added the dimensional cell; slice 15 its own item payload):
 
@@ -22,7 +22,20 @@ Ten families so far (slice 14 added the dimensional cell; slice 15 its own item 
   FE a tick and the burn to `600 + (int)(600 × factor / 2)` ticks, exactly upstream's float rules;
 - gives up to **2,000 FE an extract** through the energy capability on every face, and **pushes
   2,000 FE a tick into each adjacent energy block** (upstream's `handleSendingEnergy`);
-- keeps its store on its own item when broken, and clamps a doctored item back to the capacity;
+- honours McJtyLib's **redstone mode** (`Ignored`/`Off`/`On`, the GUI's three buttons): `Ignored`
+  always runs, `Off` burns only while unpowered and `On` only while powered, read from the
+  generator's neighbours; the mode gates the burn, not the push (upstream's tick order). Set and
+  read through `/rftoolspower redstone-mode <pos> ignored|off|on`;
+- opens its **own menu on a right click** (`rftoolspower:coal_generator_menu`, three container
+  slots and two data slots): the screen is upstream's 180 × 152 window with the fuel and charge
+  slots at their own pixels, the infusion carrier beside them and the player inventory below, and
+  its **energy bar** (8 × 54, at upstream's hint) is drawn from the menu's data slots in short-sized
+  units (`energy/32`, `capacity/32`), so a 250,000 FE store displays 249,984 FE. The menu rules keep
+  the fuel slot to a valid fuel and the infusion slot to the carrier;
+- keeps its store, its fuel and the charge and infusion slots' items (with their own components)
+  on its own item when broken, and clamps a doctored item back to the capacity;
+- keeps its container's contents with the block entity instead of scattering them on break, as
+  upstream's `item_inventory` component keeps them in the item;
 - reads out through `/rftoolspower info <pos>` for the harness.
 
 **The Power Monitor** (slice 2)
@@ -33,8 +46,17 @@ Ten families so far (slice 14 added the dimensional cell; slice 15 its own item 
 - gives a **redstone alarm** (15) on its display face while the charge is inside a percentage
   band, and mirrors it into `lit`;
 - keeps its band on its own item when broken;
-- reads and sets the band through `/rftoolspower monitor <pos>` and
-  `/rftoolspower band <pos> <min> <max>` — the harness's stand-in for upstream's GUI sliders.
+- opens its own GUI on a right click (slice 36): upstream's 256 x 50 window with a
+  **Min** and a **Max** slider (0–100 %), drawn from the menu's data slots (level, minimum,
+  maximum); a press on a track is a menu button the server applies to the band, so the sliders
+  are the real control;
+- reads the band back through `/rftoolspower monitor <pos>` and
+  `/rftoolspower monitorui <pos>`, and sets it from the console with
+  `/rftoolspower band <pos> <min> <max>`.
+
+The monitor's menu carries one hidden, take-only slot: upstream's container has none, and
+Horizon's menu format requires at least one, so the slot exists but nothing can fill it
+(no face reaches it, and the screen hides it).
 
 **The Powercell** (slice 3 `cell1`/`cell2`, slice 10 `cell3`)
 
@@ -98,7 +120,13 @@ Ten families so far (slice 14 added the dimensional cell; slice 15 its own item 
   placer;
 - a click puts a rod in the first free slot, anything else is refused, and the held item never
   acts on the machine (upstream opens its GUI there);
-- reads out through `/rftoolspower blazing <pos> [nonce]`.
+- opens its **own menu on a right click** (slice 38: `rftoolspower:blazing_generator_menu`, the
+  four rod slots and a player inventory): upstream's 180 × 152 window with its **energy bar**
+  (8 × 38, at upstream's hint) drawn from the menu's data slots in short-sized units, and the four
+  **rate labels** reading each slot's `(int) rft`; the redstone choice widget is not carried
+  (the blazing generator carries no redstone mode);
+- reads out through `/rftoolspower blazing <pos> [nonce]`, and the menu's data slots through
+  `/rftoolspower blazeui <pos> [nonce]`.
 
 **The Blazing Agitator** (slice 8)
 
@@ -109,10 +137,17 @@ Ten families so far (slice 14 added the dimensional cell; slice 15 its own item 
   every neighbour that is empty or outside the box, so a lone rod's factor is **0.22** and a full
   box's centre is **0.25** (never 1);
 - a finished rod moves to the first free output slot unless its slot is **locked**
-  (`/rftoolspower agitatelock <pos> <slot> on|off`);
+  (`/rftoolspower agitatelock <pos> <slot> on|off`, and the menu's nine toggles in slice 39);
 - the buffer is **50,000 FE**, takes **100 FE a tick** through the energy capability and spends
   **10 a tick** while it runs;
-- reads out through `/rftoolspower agitator <pos> [nonce]`.
+- its **redstone mode** gates the tick exactly as McJtyLib's `isMachineEnabled` does (`Ignored`
+  always runs; `Off` refuses while powered, `On` while unpowered), set by the menu's redstone widget
+  or read from the saved `rs_mode`;
+- opens its own **180 × 152 menu** on a right click (slice 39): the energy bar at (10,7,8,38), the
+  nine lock toggles at (83,29)…(105,51), the redstone widget at (6,44) and the 18 slots, every press
+  a menu button the server applies;
+- reads out through `/rftoolspower agitator <pos> [nonce]`, and the menu's data slots through
+  `/rftoolspower agitateui <pos> [nonce]`.
 
 **The Blazing Infuser** (slice 9)
 
@@ -126,8 +161,12 @@ Ten families so far (slice 14 added the dimensional cell; slice 15 its own item 
 - each run spends one **`steps`** and the last one moves the rod to the output slot (a busy output
   keeps it until there is room);
 - a click puts a rod in the input slot or a catalyst in its slot, anything else is refused, and the
-  held item never acts on the machine;
-- reads out through `/rftoolspower infuser <pos> [nonce]`.
+  held item never acts on the machine; an empty hand opens its menu;
+- opens its own **180 × 152 menu** on a right click (slice 40): the energy bar at (165,7,8,38) drawn
+  from the menu's data slots in short-sized units, upstream's three slot pixels and the player
+  inventory; the menu's slot rules are the rod input, the take-only output and the catalyst filter;
+- reads out through `/rftoolspower infuser <pos> [nonce]`, and the menu's data slots through
+  `/rftoolspower infuserui <pos> [nonce]`.
 
 **The Dimensional Cell** (slice 14)
 
@@ -145,7 +184,15 @@ Ten families so far (slice 14 added the dimensional cell; slice 15 its own item 
   placement;
 - charges an **energy item in its third slot at 30,000 FE a tick** out of the shared pool
   (upstream's `powercellChargePerTick`); a powercell item is such an energy item;
-- reads out through `/rftoolspower dimcell <pos> [nonce]`; the card's own id is read with
+- opens its **own menu on a right click** (slice 37: `rftoolspower:dimensional_cell_menu`, the card,
+  card-copy and charge slots plus three data slots): the screen is upstream's 180 × 152 window with
+  an **energy bar** (8 × 54 at its hint) drawn from the bar's per-mille share of the pool, the
+  **None/In/Out** buttons that set all six faces (a press is a menu button the server applies), the
+  **Stats** button that clears the lifetime counters, and the `Link:` label. A card that arrives
+  through the link slot binds the cell and a card in the copy slot receives its channel, as
+  upstream's `onUpdateSlot` does;
+- reads out through `/rftoolspower dimcell <pos> [nonce]` and the screen's data slots through
+  `/rftoolspower dimui <pos> [nonce]`; the card's own id is read with
   `/rftoolspower card [nonce]`. The three cell recipes need the parent's machine frame or infused
   diamond and craft nothing in this build; the card's purely vanilla recipe does craft.
 
@@ -167,7 +214,7 @@ packed.
 | `src/support.rs` | the glue: every block entity Part, the container and buffer declarations, the ticks, the clicks, the drops, the redstone, the `fireMonitors` notice, the blazing rod's item component and the commands |
 | `src/lib.rs` | the one `impl mod_api::Hooks` |
 | `assets/`, `data/` | the carried content, built by `tools/assemble_content.py` |
-| `tools/e2e.sh` | the in-game leg (phases A–BS, BT–BW, DA–DE, DF–DH and DI–DJ) |
+| `tools/e2e.sh` | the in-game leg (phases A–BS, BT–BW, DA–DE, DF–DH, DI–DJ, FF, FG, FH and FI) |
 | `tools/build-e2e-game.sh`, `tools/harness-receiver/` | the e2e-only energy receiver the push is proven against (never in the `.hmod`) |
 | `notes.md` | the slices, the evidence, the gaps |
 | `FINDINGS.md` | the upstream behaviour extracted (analysis only) |

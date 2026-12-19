@@ -72,6 +72,37 @@
 #  AK both carried recipes need the parent's machine frame, so neither crafts here
 #  AL the enderlink command's refusals are parsed replies (a stone, a 5-tick link, no generator)
 #  AM the store and the link survive save + relaunch
+#  FD a comparator beside the coal generator reads 0 at 0, 250,000 and 500,000 FE, a stone
+#     neighbour reads 0, and a redstone-block neighbour reads 15 (the control): the artefact has
+#     no comparator rule over the generator's buffer, so the absence is measured, not assumed
+#  FE a broken generator's item carries its charge slot (a full cell, whole payload) and its
+#     infusion carrier (infused 128) beside the store; placing it back restores both slots and
+#     the store; empty slots carry neither key, and a doctored unknown-id payload restores nothing
+#  FF the coal generator's GUI opens on a right click with its three container slots and its
+#     energy bar drawn from the menu's short data slots (a 250,000 FE store displays 249,984),
+#     a coal clicked onto the fuel slot stacks there, and a stone is refused by its menu rule
+#  FG the power monitor's GUI opens with its two band sliders, the screen's data slots carrying
+#     the level and the band; a click on the maximum track at 60 % writes 60 to the server band,
+#     a click on the minimum track at 20 % writes 20, a click between the rows changes nothing
+#     (the differential), and a click at the maximum track's edge writes 100
+#  FH the dimensional cell's GUI opens with its three container slots and its energy bar (500
+#     per mille at 125,000 of 250,000 FE), the None/In/Out buttons set all six faces on the
+#     server (read back by `dimcell`), a click between them changes nothing, Stats clears the
+#     seeded counters, the bar falls to 0 as the charge slot drains the pool, and a card in the
+#     link slot binds the cell while a stone is refused
+#  FI the blazing generator's GUI opens with its four rod slots, its energy bar and its four rate
+#     labels: two rods with different ceilings (60 and 10) read back as the `blazing` readout's
+#     (int) rft values in the menu's data slots, the bar follows the store in its 32-FE units,
+#     and a click on the bar (no control) changes nothing
+#  FJ the blazing agitator's GUI opens with its eighteen slots, its energy bar, its nine lock
+#     toggles and its redstone widget: lock00 toggles box slot 0's lock on the server (readout and
+#     menu data agree), a click between two toggles changes nothing, the redstone widget cycles
+#     ignored/off/on and the mode gates the tick (Off + powered holds the store, On spends 10 a
+#     tick), a rod goes into menu slot 300 while a stone is refused, and the bar follows the store
+#  FK the blazing infuser's GUI opens with its three slots and its energy bar: a stone is refused
+#     by all three slots, a rod goes into menu slot 300 and one nether star into 302 raises the
+#     `infuser` quality by exactly 1,125 on the one run it allows, and the bar's 32-FE data are
+#     sandwiched between two `infuser` reads of the falling store
 #
 #  AN an ender monitor placed on a generator's side reads the default `lost` mode, and the
 #     `endermonitor` command sets each of the three modes (arrived on the destination, lost and a
@@ -255,6 +286,14 @@
 # the seeded 23456 copied) and exits 1; CELL3RECIPE_ONLY=1 runs EA alone;
 # SELFTEST=fuel-payload inverts FB (it asserts a carried fuel_count of 7 where
 # the slot held 1 coal) and exits 1; FUELPAYLOAD_ONLY=1 runs FB alone;
+# SELFTEST=item-payload inverts FE (it asserts a carried charge_count of 7 where
+# the charge slot held one cell) and exits 1; ITEMPAYLOAD_ONLY=1 runs FE alone;
+# SELFTEST=redstone-mode inverts FC (it asserts the burn falls while an off-mode
+# generator is powered, where the artefact refuses to burn) and exits 1;
+# REDSTONEMODE_ONLY=1 runs FC alone;
+# SELFTEST=comparator inverts FD (it asserts the 250,000 FE generator's comparator reads 7,
+# where the artefact answers no comparator rule at all) and exits 1; COMPARATOR_ONLY=1 runs FD
+# alone;
 # SELFTEST=enderfactor inverts CC/CD (the un-infused 200 gain / 500 hold on an infused generator)
 # and exits 1. CC checks the carrier gate first: a typed component in the endergenic's own slot.
 # CONTROL=1 runs phase A on the Nightly WITHOUT this package (CONTROL_GAME, exported by
@@ -262,8 +301,8 @@
 set -Eeuo pipefail
 export LC_ALL=C
 
-CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
-PORT=$CLONE/ports/rftoolspower
+CLONE=${CLONE:-$PWD}
+PORT=${PORT:-$CLONE}
 CTL=${CTL:-}
 GAME=${GAME:-}
 RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.3}}
@@ -415,6 +454,69 @@ if [ "$SELFTEST" = fuel-payload ]; then
     SELFTEST_FUELPAYLOAD=1
     SELFTEST=0
 fi
+# `SELFTEST=item-payload` inverts FE: it asserts a carried charge_count of 7
+# where the charge slot held one cell, and exits 1.
+SELFTEST_ITEMPAYLOAD=0
+if [ "$SELFTEST" = item-payload ]; then
+    SELFTEST_ITEMPAYLOAD=1
+    SELFTEST=0
+fi
+# `SELFTEST=redstone-mode` inverts FC: it asserts the burn falls while an
+# off-mode generator is powered, and exits 1.
+SELFTEST_REDSTONEMODE=0
+if [ "$SELFTEST" = redstone-mode ]; then
+    SELFTEST_REDSTONEMODE=1
+    SELFTEST=0
+fi
+# `SELFTEST=comparator` inverts FD: it asserts the 250,000 FE generator's comparator reads 7,
+# where the artefact answers no comparator rule at all, and exits 1.
+SELFTEST_COMPARATOR=0
+if [ "$SELFTEST" = comparator ]; then
+    SELFTEST_COMPARATOR=1
+    SELFTEST=0
+fi
+# `SELFTEST=generator-gui` inverts FF: it asserts the energy bar displays 7 FE where a
+# 250,000 FE store displays (250,000/32)*32 = 249,984, and exits 1.
+SELFTEST_GENERATORGUI=0
+if [ "$SELFTEST" = generator-gui ]; then
+    SELFTEST_GENERATORGUI=1
+    SELFTEST=0
+fi
+# `SELFTEST=monitor-gui` inverts FG: it asserts the maximum slider displays 7 % where the
+# 100 % edge click set 100, and exits 1.
+SELFTEST_MONITORGUI=0
+if [ "$SELFTEST" = monitor-gui ]; then
+    SELFTEST_MONITORGUI=1
+    SELFTEST=0
+fi
+# `SELFTEST=dimcell-gui` inverts FH: it asserts the dimensional cell's energy bar displays 7
+# per-mille where the drained cell displays 0, and exits 1.
+SELFTEST_DIMCELLGUI=0
+if [ "$SELFTEST" = dimcell-gui ]; then
+    SELFTEST_DIMCELLGUI=1
+    SELFTEST=0
+fi
+# `SELFTEST=blazing-gui` inverts FI: it asserts the blazing generator's gen0 label reads one more
+# than the `blazing` readout's `(int) rft` at the slot's ceiling, and exits 1.
+SELFTEST_BLAZINGGUI=0
+if [ "$SELFTEST" = blazing-gui ]; then
+    SELFTEST_BLAZINGGUI=1
+    SELFTEST=0
+fi
+# `SELFTEST=agitator-gui` inverts FJ: it asserts lock00 reads 1 after it was pressed off, and
+# exits 1.
+SELFTEST_AGITATORGUI=0
+if [ "$SELFTEST" = agitator-gui ]; then
+    SELFTEST_AGITATORGUI=1
+    SELFTEST=0
+fi
+# `SELFTEST=infuser-gui` inverts FK: it asserts the energy bar rose where the store fell, and
+# exits 1.
+SELFTEST_INFUSERGUI=0
+if [ "$SELFTEST" = infuser-gui ]; then
+    SELFTEST_INFUSERGUI=1
+    SELFTEST=0
+fi
 CONTROL=${CONTROL:-0}
 KEEP=${KEEP:-0}
 WORLD=RFToolsPowerE2E
@@ -475,6 +577,20 @@ rm -f "$SOCK"
 # rftoolsbase tree is read-only and never edited). machine_frame is a plain data item, so
 # its content registration is the surface the cell recipes bind to.
 PARENT_PKG=$CLONE/ports/rftoolsbase/rftoolsbase.hmod
+# Hosted (Tier G) has no sibling port trees; fetch the published parent package
+# (sha-pinned) instead. A local run has it on disk and never downloads.
+PARENT_URL=${PARENT_URL:-https://github.com/AdLf0208/rftools_base/releases/download/rftoolsbase-0.2.28/rftoolsbase.hmod}
+PARENT_SHA=${PARENT_SHA:-d7d11ab2e5243e7fda9ab0e23d0e8b0b45dd33c553fa6a78f2c52bd44d43612c}
+if [ ! -f "$PARENT_PKG" ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+    mkdir -p "$(dirname "$PARENT_PKG")"
+    if curl -fsSL -o "$PARENT_PKG" "$PARENT_URL" \
+        && echo "$PARENT_SHA  $PARENT_PKG" | sha256sum -c --quiet -; then
+        echo "PARENT package fetched: $PARENT_URL (sha256 verified)"
+    else
+        rm -f "$PARENT_PKG"
+        echo "PARENT package download failed: $PARENT_URL" >&2
+    fi
+fi
 PARENT_HMOD=$SCRATCH/rftoolsbase-content.hmod
 if [ -f "$PARENT_PKG" ]; then
     python3 - "$PARENT_PKG" "$PARENT_HMOD" <<'PY'
@@ -495,10 +611,26 @@ else
     echo "PARENT package missing: $PARENT_PKG (the dimcell-recipes phases will fail their gate)"
 fi
 
-ctl() { "$CTL" --socket "$SOCK" "$@"; }
+# Hosted (Tier G): the template exports a game carrying only this mod, while the
+# receiver phases need the harness receiver as a second native mod. Build the
+# two-mod export here with the launcher the job provides; a local run exports it
+# beforehand (build-e2e-game.sh) and never enters this branch.
+if [ "$CONTROL" = 0 ] && [ "${GITHUB_ACTIONS:-}" = true ] && [ -n "${LAUNCHER:-}" ] && [ -x "${LAUNCHER:-}" ]; then
+    echo "== hosted: rebuilding the export with the harness receiver =="
+    CLONE="$CLONE" PORT="$PORT" HORIZON_E2E_ROOT="${E2E_ROOT:-$HOME/.cache/horizon-e2e}" \
+        LAUNCHER="$LAUNCHER" EXPORT="$(dirname "$GAME")" \
+        bash "$PORT/tools/build-e2e-game.sh"
+fi
+
+ctl() { LAST_CTL="$*"; "$CTL" --socket "$SOCK" "$@"; }
 say() { ctl chat "/$1" >/dev/null; }
 fail() { ctl logs --lines 60 >&2 || true; echo "FAIL: $*" >&2; exit 1; }
-on_error() { local s=$?; ctl logs --lines 40 >&2 || true; echo "FAIL: line $1: '$2' exited $s" >&2; }
+on_error() {
+    local s=$? cmd=${LAST_CTL:-none}
+    ctl logs --lines 40 >&2 || true
+    echo "the screen at the failure: $(ctl screen 2>&1 | head -c 400)" >&2
+    echo "FAIL: line $1: '$2' exited $s (last ctl: $cmd)" >&2
+}
 trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
 
 cleanup() {
@@ -616,6 +748,19 @@ held_count() { # held_count ITEM -> how many of ITEM the inventory holds
     ctl inventory | jq -r --arg i "$1" '[.hotbar[], .main[] | select(.item == $i) | .count] | add // 0'
 }
 
+# An item click that empties the hand can be followed by the block's "use without item",
+# which opens its menu (the GUI slices): close whatever screen the interaction left before the
+# next command. Doing nothing on the playing screen (a close there would open the pause menu).
+close_any_screen() {
+    local screen
+    screen=$(ctl screen | jq -r '.screen // "playing"')
+    if [ "$screen" != "playing" ]; then
+        echo "  closing the $screen screen the interaction left open" >&2
+        ctl close >/dev/null 2>&1 || true
+        ctl wait 2 >/dev/null
+    fi
+}
+
 # A mob standing in a position blocks a placement (the End spawns endermen while the earlier
 # phases run), so clear every non-player entity before one and retry once after clearing again.
 clear_mobs() {
@@ -652,6 +797,7 @@ open_crafting_table() { # X Y Z
 
 place_block() { # place_block X Y Z ITEM
     local x=$1 y=$2 z=$3 item=$4
+    close_any_screen
     clear_mobs
     PLACE_REPLY=$(ctl place "$x" "$y" "$z" --item "$item" 2>&1) && return 0
     clear_mobs
@@ -1025,13 +1171,22 @@ energised_agitator() { # energised_agitator X Y Z FE
 
 # A right click on the agitator's top face: the slab's upper surface is below the eye at y=101.
 click_agitator() { # click_agitator X Y Z
-    ctl command "execute in minecraft:the_end run tp @s $(($1 - 2)).5 101 $3.5" >/dev/null
-    ctl wait 6 >/dev/null
-    ctl select 1 >/dev/null
-    ctl wait 2 >/dev/null
+    local open
+    open=$(ctl screen 2>/dev/null | jq -r '.screen' 2>/dev/null || echo '?')
+    [ "$open" = playing ] || fail "click_agitator: a screen is already open before the click: $open"
+    ctl command "execute in minecraft:the_end run tp @s $(($1 - 2)).5 101 $3.5" >/dev/null || fail "click_agitator: tp"
+    ctl wait 6 >/dev/null || fail "click_agitator: wait after tp"
+    ctl select 1 >/dev/null || fail "click_agitator: select"
+    ctl wait 2 >/dev/null || fail "click_agitator: wait after select"
     ctl look-at "$1.5" "$2.25" "$3.5" >/dev/null || fail "cannot aim at the agitator at $1,$2,$3"
-    ctl interact "$1" "$2" "$3" up >/dev/null
-    ctl wait 10 >/dev/null
+    ctl interact "$1" "$2" "$3" up >/dev/null || fail "click_agitator: interact"
+    ctl wait 10 >/dev/null || fail "click_agitator: wait after interact"
+    # Measured 2026-12-19 (run 50474236736): one `interact` delivers two uses, the
+    # second with an empty hand - the rod is in slot 300 and the agitator's
+    # empty-hand menu is open right after it. A real single right click does not
+    # do this (upstream's useWithoutItem never runs after a consumed item use);
+    # close it so the next click starts on a clean screen.
+    ctl close >/dev/null 2>&1 || true
 }
 
 # `/rftoolspower agitator X Y Z <nonce>`: the line, then the parsed fields (AG_*).
@@ -1129,6 +1284,10 @@ click_infuser() { # click_infuser X Y Z
     ctl look-at "$1.5" "$2.5" "$3.5" >/dev/null || fail "cannot aim at the infuser at $1,$2,$3"
     ctl interact "$1" "$2" "$3" >/dev/null
     ctl wait 10 >/dev/null
+    # One `interact` delivers two uses, the second with an empty hand when the first consumed
+    # the item: the infuser's empty-hand use opens its menu now (slice 40), so close it before
+    # the next command (the agitator's click helper does the same).
+    close_any_screen
 }
 
 # `/rftoolspower infuser X Y Z <nonce>`: the line, then the parsed fields (IN_*).
@@ -4214,6 +4373,7 @@ dim_click_card() { # dim_click_card X Y Z ID — click a card carrying {id:ID} i
         || fail "cannot aim at the dimensional cell at $x,101,$z"
     ctl interact "$x" 101 "$z" >/dev/null
     ctl wait 10 >/dev/null
+    close_any_screen
     dim_cell_state "$x" 101 "$z"
     [ "$DNET" = "$id" ] \
         || fail "blocked(dimensional-cell-carrier): the cell did not bind to the card's channel: net=$DNET, expected $id"
@@ -4632,6 +4792,7 @@ ctl command "tick step 2" >/dev/null
 sleep 0.5
 dim_cell_state_frozen "$SX" 101 240
 ctl command "tick unfreeze" >/dev/null
+close_any_screen
 DI_DT=$((DT - DI_T0)); DI_DFE=$((DCHARGE_FE - DI_FE0)); DI_DE=$((DI_E0 - DNETWORK))
 echo "  frozen window: replies at t=$DI_T0 -> $DT (dt=$DI_DT), pool $DI_E0 -> $DNETWORK, item $DI_FE0 -> $DCHARGE_FE FE"
 [ "$DI_DT" -ge 1 ] || fail "the two frozen replies name $DI_DT ticks; the window did not step"
@@ -4761,6 +4922,7 @@ ctl look-at "$SX.5" 101.5 256.5 >/dev/null \
     || fail "cannot aim at the dimensional cell at $SX,101,256"
 ctl interact "$SX" 101 256 >/dev/null
 ctl wait 10 >/dev/null
+close_any_screen
 dim_cell_state "$SX" 101 256
 [ "$DCOPY_ITEM" = "$DIM_CARD_ITEM" ] \
     || fail "the blank card never reached the copy slot: '$DCOPY_ITEM'"
@@ -6016,23 +6178,23 @@ info "$SX" 101 446
 expect_fuel "$COAL" 1
 [ "$ENERGY" -ge 3000 ] || fail "the placed-back generator holds $ENERGY FE, expected at least the carried 3000"
 echo "  placed back: fuel restored (coal x1 in slot), store at $ENERGY FE"
-# Differential: an empty fuel slot carries no fuel keys at all.
+# Differential: an empty fuel slot carries no fuel keys at all. A fresh
+# generator two blocks north: the restored one still holds its coal (the
+# container keeps its contents now), so the differential must not replace it.
 ctl command "gamemode creative" >/dev/null
 ctl command "clear @s" >/dev/null
 ctl wait 4 >/dev/null
-ctl command "execute in minecraft:the_end run setblock $SX 101 446 minecraft:air" >/dev/null
-ctl wait 4 >/dev/null
 ctl command "give @s $BLOCK 1" >/dev/null
 ctl wait 6 >/dev/null
-place_kept "$SX" 101 446
-ctl command "execute in minecraft:the_end run data merge block $SX 101 446 {energy:3000}" >/dev/null
+place_kept "$SX" 101 448
+ctl command "execute in minecraft:the_end run data merge block $SX 101 448 {energy:3000}" >/dev/null
 ctl wait 4 >/dev/null
-info "$SX" 101 446
+info "$SX" 101 448
 expect_fuel empty 0
 ctl command "gamemode survival" >/dev/null
 ctl wait 6 >/dev/null
-break_block "$SX" 101 446 minecraft:iron_pickaxe
-pick_up "$SX" 101 446
+break_block "$SX" 101 448 minecraft:iron_pickaxe
+pick_up "$SX" 101 448
 PLAIN_LINE=$(held_item_line)
 [ -n "$PLAIN_LINE" ] || fail "no /data get reply for the plain picked-up generator: $(ctl messages 8 | jq -c '.chat')"
 echo "  $PLAIN_LINE" >&2
@@ -6044,11 +6206,1276 @@ ctl command "gamemode creative" >/dev/null
 ctl wait 4 >/dev/null
 }
 
+# Slice 34: the charge and infusion slots ride on a broken generator's item
+# (Gaps item 8's remainder). A generator holding a full powercell item in its
+# charge slot and an infusion carrier in slot 2 is broken in survival: the
+# dropped item carries both stacks (id, count and their own components - the
+# cell's whole FE, the carrier's infused level) beside the store; placing it
+# back restores both slots and the store. Empty slots carry neither key, and
+# a doctored payload with an unknown item id restores nothing (the differential).
+payload_phases() {
+echo "== FE: a broken generator carries its charge and infusion slots =="
+ctl command "gamemode creative" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $SX.5 101 480.5" >/dev/null
+ctl wait 30 >/dev/null
+for attempt in 1 2 3; do
+    ctl command "execute in minecraft:the_end run fill $((SX - 4)) 100 474 $((SX + 8)) 100 486 minecraft:stone" >/dev/null
+    ctl wait 6 >/dev/null
+    [ "$(block_name "$SX" 100 480)" = minecraft:stone ] && break
+    ctl wait 40 >/dev/null
+done
+[ "$(block_name "$SX" 100 480)" = minecraft:stone ] || fail "no floor under the item-payload arena"
+ctl command "execute in minecraft:the_end run fill $((SX - 4)) 101 474 $((SX + 8)) 108 486 minecraft:air" >/dev/null
+ctl wait 8 >/dev/null
+ctl command "give @s $BLOCK 1" >/dev/null
+ctl wait 6 >/dev/null
+place_kept "$SX" 101 480
+info "$SX" 101 480
+expect_energy 0
+# A seeded store pays the charge slot; the cell carries 499,000 FE so the first
+# ticks in the slot reach its 500,000 cap - the full-charge hold below.
+ctl command "execute in minecraft:the_end run data merge block $SX 101 480 {energy:200000}" >/dev/null
+ctl wait 4 >/dev/null
+click_with "$SX" 101 480 "$CELL[minecraft:block_entity_data={id:\"rftoolspower:cell1_block_entity\",energy:499000}]"
+info "$SX" 101 480
+[ "$CHARGE_ITEM" = "$CELL" ] || fail "the cell did not reach the charge slot: '$CHARGE_ITEM'"
+[ "$CHARGE_FE" = 500000 ] || fail "the charge item holds $CHARGE_FE FE, expected its 500,000 cap"
+FE_T0=$T
+ctl wait 20 >/dev/null
+info "$SX" 101 480
+[ "$CHARGE_FE" = 500000 ] || fail "a full charge item moved to $CHARGE_FE FE; its cap must hold"
+echo "  the charge item is full (500,000 FE) and holds over $((T - FE_T0)) ticks"
+# The carrier goes into slot 2 with its own component.
+click_with "$SX" 101 480 "$CORE[rftoolspower:infusable_data={infused:128}]"
+info "$SX" 101 480
+[ "$CARRIER" = "$CORE" ] || fail "the carrier did not reach the infusion slot: '$CARRIER'"
+[ "$INFUSED" = 128 ] || fail "the carrier's component was not read: infused=$INFUSED"
+ctl command "gamemode survival" >/dev/null
+ctl wait 6 >/dev/null
+break_block "$SX" 101 480 minecraft:iron_pickaxe
+pick_up "$SX" 101 480
+LINE=$(held_item_line)
+[ -n "$LINE" ] || fail "no /data get reply for the picked-up generator: $(ctl messages 8 | jq -c '.chat')"
+echo "  $LINE" >&2
+ITEM_DROP=$(python3 "$PORT/tools/parse_itempayload.py" "$LINE") || true
+eval "$ITEM_DROP"
+if [ "$SELFTEST_ITEMPAYLOAD" = 1 ]; then
+    echo "(selftest: must fail) asserting a carried charge_count of 7 where the slot held 1"
+    [ "$charge_count" = 7 ] \
+        || fail "selftest: the broken generator carries charge_count ${charge_count} (artefact: a cell x1 in the charge slot), so asserting 7 fails - the assertion is alive"
+fi
+[ "$charge_id" = "$CELL" ] || fail "the dropped generator does not carry the charge slot's cell: charge_id=${charge_id}"
+[ "$charge_count" = 1 ] || fail "the carried charge count is $charge_count, expected 1"
+[ "$charge_energy" = 500000 ] || fail "the carried charge item holds ${charge_energy} FE, expected the full 500,000 (the item's whole payload rides)"
+[ "$carrier_id" = "$CORE" ] || fail "the dropped generator does not carry the infusion slot's carrier: carrier_id=${carrier_id}"
+[ "$carrier_infused" = 128 ] || fail "the carried carrier's infused is ${carrier_infused}, expected 128"
+[ "$(held_count "$CELL")" = 0 ] || fail "the cell also dropped as its own item: the payload must not duplicate it"
+echo "  the dropped item carries charge $charge_id x$charge_count ($charge_energy FE) and carrier $carrier_id (infused $carrier_infused), no separate cell drop"
+# Placing it back restores both slots and the store.
+place_kept "$SX" 101 480
+info "$SX" 101 480
+[ "$CHARGE_ITEM" = "$CELL" ] || fail "the placed-back generator's charge slot holds '$CHARGE_ITEM', expected the cell"
+[ "$CHARGE_FE" = 500000 ] || fail "the restored charge item holds $CHARGE_FE FE, expected the carried 500,000"
+[ "$CARRIER" = "$CORE" ] || fail "the placed-back generator's infusion slot holds '$CARRIER', expected the carrier"
+[ "$INFUSED" = 128 ] || fail "the restored carrier reads infused=$INFUSED, expected 128"
+echo "  placed back: charge $CHARGE_ITEM x$CHARGE_COUNT ($CHARGE_FE FE), carrier $CARRIER, infused $INFUSED"
+SHOT_DIR=${SHOT_DIR:-$TMP/shots}
+mkdir -p "$SHOT_DIR"
+ctl command "execute in minecraft:the_end run tp @s $((SX + 2)).5 103 480.5" >/dev/null
+ctl look-at "$SX.5" 101.2 480.5 >/dev/null || true
+ctl wait 10 >/dev/null
+ctl screenshot "$SHOT_DIR/fe-itempayload.png" >/dev/null || fail "ctl screenshot failed"
+ctl wait 4 >/dev/null
+[ -f "$SHOT_DIR/fe-itempayload.png" ] || fail "no screenshot at $SHOT_DIR/fe-itempayload.png"
+echo "  screenshot: $SHOT_DIR/fe-itempayload.png ($(stat -c%s "$SHOT_DIR/fe-itempayload.png") bytes, sha256 $(sha256sum "$SHOT_DIR/fe-itempayload.png" | cut -d' ' -f1))"
+# Differential: empty charge and infusion slots carry neither key. A fresh rig
+# two blocks south: the restored generator at z=480 still holds its items (the
+# container keeps its contents now), so the differential must not replace it.
+ctl command "gamemode creative" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl wait 4 >/dev/null
+ctl command "give @s $BLOCK 1" >/dev/null
+ctl wait 6 >/dev/null
+place_kept "$SX" 101 482
+ctl command "execute in minecraft:the_end run data merge block $SX 101 482 {energy:3000}" >/dev/null
+ctl wait 4 >/dev/null
+info "$SX" 101 482
+[ "$CHARGE_ITEM" = empty ] || fail "the fresh generator already holds '$CHARGE_ITEM'"
+[ "$CARRIER" = empty ] || fail "the fresh generator already holds a carrier '$CARRIER'"
+ctl command "gamemode survival" >/dev/null
+ctl wait 6 >/dev/null
+break_block "$SX" 101 482 minecraft:iron_pickaxe
+pick_up "$SX" 101 482
+PLAIN_LINE=$(held_item_line)
+[ -n "$PLAIN_LINE" ] || fail "no /data get reply for the plain picked-up generator: $(ctl messages 8 | jq -c '.chat')"
+echo "  $PLAIN_LINE" >&2
+case "$PLAIN_LINE" in
+    *charge_item*|*carrier_item*) fail "the empty-slot generator carries an item payload it must not: $PLAIN_LINE" ;;
+esac
+echo "  the empty-slot generator carries neither item key (distinct differential)"
+# A payload merged into a placed generator restores exactly: a real cell with a
+# seeded 12,345 FE comes back into the empty charge slot.
+ctl command "gamemode creative" >/dev/null
+ctl wait 4 >/dev/null
+ctl command "clear @s" >/dev/null
+ctl command "give @s $BLOCK 1" >/dev/null
+ctl wait 6 >/dev/null
+place_kept "$SX" 101 484
+ctl command "execute in minecraft:the_end run data merge block $SX 101 484 {charge_item:{id:\"rftoolspower:cell1\",count:1,components:{\"minecraft:block_entity_data\":{id:\"rftoolspower:cell1_block_entity\",energy:12345}}}}" >/dev/null
+ctl wait 10 >/dev/null
+info "$SX" 101 484
+[ "$CHARGE_ITEM" = "$CELL" ] || fail "a merged payload did not restore its cell: '$CHARGE_ITEM'"
+[ "$CHARGE_FE" = 12345 ] || fail "the restored cell holds $CHARGE_FE FE, expected the payload's 12,345"
+echo "  a merged payload restores its cell x1 with the payload's 12,345 FE"
+# A doctored payload naming an unknown item restores nothing and is cleared.
+ctl command "clear @s" >/dev/null
+ctl command "give @s $BLOCK 1" >/dev/null
+ctl wait 6 >/dev/null
+place_kept "$SX" 101 486
+ctl command "execute in minecraft:the_end run data merge block $SX 101 486 {charge_item:{id:\"rftoolspower:no_such_item\",count:1}}" >/dev/null
+ctl wait 10 >/dev/null
+info "$SX" 101 486
+[ "$CHARGE_ITEM" = empty ] || fail "a doctored payload with an unknown id restored '$CHARGE_ITEM'"
+echo "  a doctored payload with an unknown item id restores nothing (the item codec validates it)"
+ctl wait 4 >/dev/null
+}
+
+# --- the coal generator's redstone mode (slice 32) ------------------------------------------
+# McJtyLib's BaseBEData.rsMode gates CoalGeneratorTileEntity's handlePowerGeneration only
+# (tickServer :123-133 returns before it; handleSendingEnergy at :126 runs regardless), and
+# isWorking() (:167-169) is burning AND enabled. The GUI's three buttons are the harness's
+# /rftoolspower redstone-mode command here (the side/band stand-in pattern).
+redstone_mode_phases() {
+echo "== FC: the redstone mode gates the coal generator's burn (not its push) =="
+ctl command "gamemode creative" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $SX.5 101 460.5" >/dev/null
+ctl wait 30 >/dev/null
+for attempt in 1 2 3; do
+    ctl command "execute in minecraft:the_end run fill $((SX - 4)) 100 454 $((SX + 8)) 100 466 minecraft:stone" >/dev/null
+    ctl wait 6 >/dev/null
+    [ "$(block_name "$SX" 100 460)" = minecraft:stone ] && break
+    ctl wait 40 >/dev/null
+done
+[ "$(block_name "$SX" 100 460)" = minecraft:stone ] || fail "no floor under the redstone-mode arena"
+ctl command "execute in minecraft:the_end run fill $((SX - 4)) 101 454 $((SX + 8)) 108 466 minecraft:air" >/dev/null
+ctl wait 8 >/dev/null
+ctl command "give @s $BLOCK 1" >/dev/null
+ctl wait 6 >/dev/null
+place_kept "$SX" 101 460
+info "$SX" 101 460
+expect_energy 0
+
+# The two lever positions: a redstone block beside the generator, or air.
+power_on()  { ctl command "execute in minecraft:the_end run setblock $((SX - 1)) 101 460 minecraft:redstone_block" >/dev/null; ctl wait 4 >/dev/null; }
+power_off() { ctl command "execute in minecraft:the_end run setblock $((SX - 1)) 101 460 minecraft:air" >/dev/null; ctl wait 4 >/dev/null; }
+set_mode() { # set_mode ignored|off|on
+    NONCE=$(( ${NONCE:-0} + 1 ))
+    say "rftoolspower redstone-mode $SX 101 460 $1 $NONCE"
+    local line
+    line=$(await_line "nonce=$NONCE")
+    [ -n "$line" ] || fail "no fresh redstone-mode reply for '$1': $(ctl messages 8 | jq -c '.chat')"
+    echo "  $line" >&2
+    case "$line" in
+        *"unknown '$1'"*) fail "the redstone-mode command refused '$1': $line" ;;
+    esac
+}
+# One measured window: burn and energy before, then 20 ticks later; DB/DE/DT are the deltas.
+window_open() {
+    info "$SX" 101 460
+    local b0=$BURN e0=$ENERGY t0=$T
+    ctl wait 20 >/dev/null
+    info "$SX" 101 460
+    DB=$((b0 - BURN)); DE=$((ENERGY - e0)); DT=$((T - t0))
+    echo "  window: burn -$DB, energy +$DE over $DT ticks (mode $MODE, power $POWER, lit $LIT)"
+}
+expect_mode() { [ "$MODE" = "$1" ] || fail "the info line echoes mode $MODE, expected $1"; }
+expect_power() { [ "$POWER" = "$1" ] || fail "the info line reads power $POWER, expected $1"; }
+
+# One coal starts the burn; a second sits in the slot and is loaded when the first ends.
+click_with "$SX" 101 460 "$COAL" 2
+
+echo "-- FC1: Ignored burns powered and unpowered"
+set_mode ignored
+power_on
+window_open
+expect_mode ignored; expect_power 15
+[ "$DB" -gt 0 ] || fail "ignored+powered: the burn did not move"
+[ "$DE" = $((60 * DB)) ] || fail "ignored+powered: +$DE FE over $DB burn ticks, expected 60 a tick"
+# One frame of the generator while it burns, read-open against the parsed placement
+# (the workflow uploads e2e-shots/ and the report records the verdict + hash).
+SHOT_DIR=${SHOT_DIR:-$TMP/shots}
+mkdir -p "$SHOT_DIR"
+ctl screenshot "$SHOT_DIR/fc-generator.png" >/dev/null || fail "ctl screenshot failed"
+ctl wait 4 >/dev/null
+[ -f "$SHOT_DIR/fc-generator.png" ] || fail "no screenshot at $SHOT_DIR/fc-generator.png"
+echo "  screenshot: $SHOT_DIR/fc-generator.png ($(stat -c%s "$SHOT_DIR/fc-generator.png") bytes, sha256 $(sha256sum "$SHOT_DIR/fc-generator.png" | cut -d' ' -f1))"
+power_off
+window_open
+expect_power 0
+[ "$DB" -gt 0 ] || fail "ignored+unpowered: the burn did not move"
+
+echo "-- FC2: Off refuses while powered, burns while unpowered"
+set_mode off
+power_on
+window_open
+expect_mode off; expect_power 15
+[ "$DB" = 0 ] || fail "off+powered: the burn moved $DB ticks"
+[ "$DE" = 0 ] || fail "off+powered: the store moved $DE FE"
+[ "$LIT" = false ] || fail "off+powered: the readout says lit=$LIT"
+[ "$(block_lit "$SX" 101 460)" = false ] || fail "off+powered: the block is lit"
+if [ "$SELFTEST_REDSTONEMODE" = 1 ]; then
+    echo "(selftest: must fail) asserting the burn falls while the off-mode generator is powered"
+    [ "$DB" -gt 0 ] || fail "selftest: the off-mode generator under power moved its burn by $DB ticks (the artefact refuses), so asserting it burns fails - the assertion is alive"
+fi
+# The push is not gated (tickServer :126 runs before the isMachineEnabled return at :128):
+# a receiver beside it fills while the burn stays frozen. Seed enough that the transfer
+# cannot finish between the two samples (the receiver takes 10,000 a face a tick and the
+# generator sends 2,000 a tick; a 5,000 seed completed inside the command latency).
+ctl command "execute in minecraft:the_end run data merge block $SX 101 460 {energy:100000}" >/dev/null
+ctl command "execute in minecraft:the_end run setblock $((SX + 1)) 101 460 minecraft:air" >/dev/null
+ctl wait 4 >/dev/null
+ctl command "execute in minecraft:the_end run setblock $((SX + 1)) 101 460 $RECEIVER" >/dev/null
+ctl wait 4 >/dev/null
+[ "$(block_name "$((SX + 1))" 101 460)" = "$RECEIVER" ] || fail "the harness receiver did not place beside the generator"
+G0=$(energy_of "$SX" 101 460); R0=$(energy_of "$((SX + 1))" 101 460)
+window_open
+G1=$(energy_of "$SX" 101 460); R1=$(energy_of "$((SX + 1))" 101 460)
+echo "  push while disabled: generator $G0 -> $G1 FE, receiver $R0 -> $R1 FE (burn -$DB)"
+[ "$R1" -gt "$R0" ] || fail "the push was gated: the receiver stayed at $R1 FE"
+[ "$G1" -lt "$G0" ] || fail "the push was gated: the generator stayed at $G1 FE"
+[ "$DB" = 0 ] || fail "the burn moved $DB ticks while the mode was off and powered"
+ctl command "execute in minecraft:the_end run setblock $((SX + 1)) 101 460 minecraft:air" >/dev/null
+ctl wait 4 >/dev/null
+power_off
+window_open
+[ "$DB" -gt 0 ] || fail "off+unpowered: the burn did not move"
+
+echo "-- FC3: On refuses while unpowered, burns while powered"
+set_mode on
+window_open
+expect_mode on; expect_power 0
+[ "$DB" = 0 ] || fail "on+unpowered: the burn moved $DB ticks"
+power_on
+window_open
+expect_power 15
+[ "$DB" -gt 0 ] || fail "on+powered: the burn did not move"
+power_off
+echo "  the mode gates the burn both ways and leaves the push running"
+}
+
+# --- the coal generator's comparator readout (slice 33, gate close) --------------------------
+# The 1.21-7.0.6 artefact has no comparator rule over the generator's energy buffer: 0 hits for
+# comparator/analog/getAnalogOutputSignal/updateNeighbourForOutputSignal across RFToolsPower
+# (CoalGeneratorTileEntity and its GenericEnergyStorage), McJtyLib at the commit the port cites
+# and RFToolsBase. The pin does stamp the analogue hooks (BlockPart::has_analog_output /
+# analog_output), so this phase measures the absence in game instead of assuming it.
+comparator_phases() {
+echo "== FD: the coal generator answers a comparator with 0 at every store =="
+ctl command "gamemode creative" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $((SX + 6)).5 101 476.5" >/dev/null
+ctl wait 30 >/dev/null
+for attempt in 1 2 3; do
+    ctl command "execute in minecraft:the_end run fill $((SX - 2)) 100 466 $((SX + 14)) 100 478 minecraft:stone" >/dev/null
+    ctl wait 6 >/dev/null
+    [ "$(block_name "$SX" 100 470)" = minecraft:stone ] && break
+    ctl wait 40 >/dev/null
+done
+[ "$(block_name "$SX" 100 470)" = minecraft:stone ] || fail "no floor under the comparator arena"
+ctl command "execute in minecraft:the_end run fill $((SX - 2)) 101 466 $((SX + 14)) 108 478 minecraft:air" >/dev/null
+ctl wait 8 >/dev/null
+
+# Orientation probe: a comparator at z=471 with a redstone block and a wire swapped between
+# z=470 and z=472. Exactly one arrangement reads 15; it names the comparator's input side.
+PROBE_X=$SX
+ctl command "execute in minecraft:the_end run setblock $PROBE_X 101 470 minecraft:redstone_block" >/dev/null
+ctl command "execute in minecraft:the_end run setblock $PROBE_X 101 471 minecraft:comparator[facing=north]" >/dev/null
+ctl command "execute in minecraft:the_end run setblock $PROBE_X 101 472 $DUST" >/dev/null
+ctl wait 12 >/dev/null
+PROBE_A=$(dust_power "$PROBE_X" 101 472)
+ctl command "execute in minecraft:the_end run setblock $PROBE_X 101 470 $DUST" >/dev/null
+ctl command "execute in minecraft:the_end run setblock $PROBE_X 101 472 minecraft:redstone_block" >/dev/null
+ctl wait 12 >/dev/null
+PROBE_B=$(dust_power "$PROBE_X" 101 470)
+echo "  orientation: source at the facing side / wire behind reads $PROBE_A; wire at the facing side / source behind reads $PROBE_B" >&2
+if [ "$PROBE_A" = 15 ] && [ "$PROBE_B" = 0 ]; then
+    CMP_FACING=north
+elif [ "$PROBE_A" = 0 ] && [ "$PROBE_B" = 15 ]; then
+    CMP_FACING=south
+else
+    fail "a comparator beside a redstone block read $PROBE_A/$PROBE_B - the harness cannot observe a comparator signal"
+fi
+ctl command "execute in minecraft:the_end run setblock $PROBE_X 101 470 minecraft:air" >/dev/null
+ctl command "execute in minecraft:the_end run setblock $PROBE_X 101 471 minecraft:air" >/dev/null
+ctl command "execute in minecraft:the_end run setblock $PROBE_X 101 472 minecraft:air" >/dev/null
+ctl wait 4 >/dev/null
+
+# One rig per store: generator at z=470, comparator at z=471 (facing chosen so its input is the
+# generator), wire at z=472.
+MID_SIGNAL=""
+i=0
+for store in 0 250000 500000; do
+    X=$((SX + i * 4))
+    i=$((i + 1))
+    ctl command "clear @s" >/dev/null
+    ctl command "give @s $BLOCK[minecraft:block_entity_data={id:\"rftoolspower:coalgenerator_block_entity\",burn:0,burn_max:0,energy:$store}]" >/dev/null
+    ctl wait 8 >/dev/null
+    place_kept "$X" 101 470
+    info "$X" 101 470
+    expect_energy "$store"
+    ctl command "execute in minecraft:the_end run setblock $X 101 471 minecraft:comparator[facing=$CMP_FACING]" >/dev/null
+    ctl command "execute in minecraft:the_end run setblock $X 101 472 $DUST" >/dev/null
+    ctl wait 12 >/dev/null
+    SIG=$(dust_power "$X" 101 472)
+    echo "  store $store FE: the comparator's wire reads power=$SIG" >&2
+    [ "$SIG" = 0 ] || fail "the comparator beside a $store FE generator reads power=$SIG, expected 0 (the artefact has no comparator rule)"
+    [ "$store" != 250000 ] || MID_SIGNAL=$SIG
+done
+
+# The control: the same comparator geometry beside a redstone block reads 15, and beside stone 0.
+CTRL_X=$((SX + 12))
+ctl command "execute in minecraft:the_end run setblock $CTRL_X 101 470 minecraft:redstone_block" >/dev/null
+ctl command "execute in minecraft:the_end run setblock $CTRL_X 101 471 minecraft:comparator[facing=$CMP_FACING]" >/dev/null
+ctl command "execute in minecraft:the_end run setblock $CTRL_X 101 472 $DUST" >/dev/null
+ctl wait 12 >/dev/null
+CTRL_ON=$(dust_power "$CTRL_X" 101 472)
+[ "$CTRL_ON" = 15 ] || fail "the comparator beside a redstone block reads power=$CTRL_ON, expected 15 (the control)"
+ctl command "execute in minecraft:the_end run setblock $CTRL_X 101 470 minecraft:stone" >/dev/null
+ctl wait 12 >/dev/null
+CTRL_OFF=$(dust_power "$CTRL_X" 101 472)
+[ "$CTRL_OFF" = 0 ] || fail "the comparator beside stone reads power=$CTRL_OFF, expected 0 (the stone differential)"
+echo "  control: redstone block -> power=15, stone -> power=0"
+
+SHOT_DIR=${SHOT_DIR:-$TMP/shots}
+mkdir -p "$SHOT_DIR"
+ctl command "execute in minecraft:the_end run tp @s $((SX + 6)).5 103 477.5" >/dev/null
+ctl look-at "$((SX + 6)).5" 101.2 471.5 >/dev/null || true
+ctl wait 10 >/dev/null
+ctl screenshot "$SHOT_DIR/fd-comparator.png" >/dev/null || fail "ctl screenshot failed"
+ctl wait 4 >/dev/null
+[ -f "$SHOT_DIR/fd-comparator.png" ] || fail "no screenshot at $SHOT_DIR/fd-comparator.png"
+echo "  screenshot: $SHOT_DIR/fd-comparator.png ($(stat -c%s "$SHOT_DIR/fd-comparator.png") bytes, sha256 $(sha256sum "$SHOT_DIR/fd-comparator.png" | cut -d' ' -f1))"
+
+if [ "$SELFTEST_COMPARATOR" = 1 ]; then
+    echo "(selftest: must fail) asserting the 250,000 FE generator's comparator reads 7"
+    [ "$MID_SIGNAL" = 7 ] || fail "selftest: the comparator at 250,000 FE reads $MID_SIGNAL, not the 7 the inversion expects, so the assertion is alive"
+fi
+}
+
+generator_gui_phases() {
+echo "== FF: the coal generator's GUI opens with its three slots and its energy bar =="
+ctl command "gamemode creative" >/dev/null
+ctl command "clear @s" >/dev/null
+GUIX=$SX; GUIZ=520
+ctl command "execute in minecraft:the_end run tp @s $((GUIX + 4)).5 101 $((GUIZ + 4)).5" >/dev/null
+ctl wait 20 >/dev/null
+for attempt in 1 2 3; do
+    ctl command "execute in minecraft:the_end run fill $((GUIX - 2)) 100 $((GUIZ - 2)) $((GUIX + 14)) 100 $((GUIZ + 6)) minecraft:stone" >/dev/null
+    ctl wait 6 >/dev/null
+    [ "$(block_name "$GUIX" 100 "$GUIZ")" = minecraft:stone ] && break
+    ctl wait 40 >/dev/null
+done
+[ "$(block_name "$GUIX" 100 "$GUIZ")" = minecraft:stone ] || fail "no floor under the GUI arena"
+ctl command "execute in minecraft:the_end run fill $((GUIX - 2)) 101 $((GUIZ - 2)) $((GUIX + 14)) 108 $((GUIZ + 6)) minecraft:air" >/dev/null
+ctl wait 8 >/dev/null
+
+# A generator seeded to 250,000 FE with no fuel: its store does not move during the reads.
+ctl command "clear @s" >/dev/null
+ctl command "give @s $BLOCK[minecraft:block_entity_data={id:\"rftoolspower:coalgenerator_block_entity\",burn:0,burn_max:0,energy:250000}]" >/dev/null
+ctl wait 8 >/dev/null
+place_kept "$GUIX" 101 "$GUIZ"
+ctl command "clear @s" >/dev/null
+ctl wait 4 >/dev/null
+info "$GUIX" 101 "$GUIZ"
+expect_energy 250000
+# The menu's data slots: a short carries 250,000 FE as 7,812 (x 32 = 249,984), capacity 15,625.
+[ "$MENU_SLOT1" = 15625 ] || fail "the capacity data slot is $MENU_SLOT1, expected 500,000/32 = 15,625"
+[ "$MENU_SLOT0" = 7812 ] || fail "the energy data slot is $MENU_SLOT0, expected 250,000/32 = 7,812"
+[ "$MENU_ENERGY" = 249984 ] || fail "the displayed energy is $MENU_ENERGY, expected (250,000/32)*32 = 249,984"
+GUI_BAR=$((MENU_ENERGY * 54 / 500000))
+echo "  the energy bar of a 250,000 FE store: displayed $MENU_ENERGY/$MENU_CAPACITY FE, $GUI_BAR of 54 px" >&2
+
+# Fill the three slots through the generator's own click (the proven path), so the GUI below
+# displays a container that really holds them.
+click_with "$GUIX" 101 "$GUIZ" "$COAL"
+click_with "$GUIX" 101 "$GUIZ" "$CELL"
+click_with "$GUIX" 101 "$GUIZ" "$CORE[rftoolspower:infusable_data={infused:128}]"
+# A second coal: the first became the burn, so this one waits in the fuel slot and the GUI
+# below has all three slots filled.
+click_with "$GUIX" 101 "$GUIZ" "$COAL"
+info "$GUIX" 101 "$GUIZ"
+[ "$BURN" -gt 0 ] && [ "$BURN_MAX" = 600 ] || fail "the coal did not start a 600-tick burn: burning $BURN/$BURN_MAX"
+[ "$FUEL_COUNT" = 1 ] || fail "the fuel slot holds $FUEL_ITEM x$FUEL_COUNT while burning, expected $COAL x1"
+[ "$CHARGE_ITEM" = "$CELL" ] || fail "the charge slot holds $CHARGE_ITEM, expected $CELL"
+[ "$CARRIER" = "$CORE" ] || fail "the infusion slot holds $CARRIER, expected $CORE"
+[ "$MENU_ENERGY" = $(( (ENERGY / 32) * 32 )) ] || fail "the menu displays $MENU_ENERGY FE while the store is $ENERGY - the data slot is not this tick's store"
+
+# Open the screen as an empty-hand right click does (the engine's own click path, as the
+# crafting-table phases open theirs), then read the menu: the three container slots.
+ctl command "clear @s" >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $((GUIX - 2)).5 101 $GUIZ.5" >/dev/null
+ctl wait 10 >/dev/null
+ctl look-at "$GUIX.5" 101.5 "$GUIZ.5" >/dev/null || fail "cannot aim at the generator at $GUIX,101,$GUIZ"
+ctl interact "$GUIX" 101 "$GUIZ" >/dev/null || fail "the interact on the generator failed"
+ctl wait 10 >/dev/null
+GUI_SCREEN=$(ctl screen)
+echo "$GUI_SCREEN" | jq -e '.screen == "container"' >/dev/null || fail "no container screen opened: $GUI_SCREEN"
+echo "$GUI_SCREEN" | jq -e '.title[0].text == "Coal Generator"' >/dev/null || fail "the opened screen is not the generator's: $(echo "$GUI_SCREEN" | jq -c '.title')"
+GUI_SLOTS=$(echo "$GUI_SCREEN" | jq '[.slots[]? | select(.slot >= 300 and .slot <= 302)] | length')
+[ "$GUI_SLOTS" = 3 ] || fail "the generator's menu shows $GUI_SLOTS of its three container slots: $(echo "$GUI_SCREEN" | jq -c '[.slots[]? | select(.slot >= 300)]')"
+echo "  the screen opened with slots 300-302 and $(echo "$GUI_SCREEN" | jq '.slots | length') slots in all" >&2
+slot_item() { echo "$GUI_SCREEN" | jq -r --argjson s "$1" '[.slots[]? | select(.slot == $s) | .item] | first // "empty"'; }
+slot_count() { echo "$GUI_SCREEN" | jq -r --argjson s "$1" '[.slots[]? | select(.slot == $s) | .count] | first // 0'; }
+[ "$(slot_item 300)" = "$COAL" ] && [ "$(slot_count 300)" = 1 ] \
+    || fail "the GUI's fuel slot shows $(slot_item 300) x$(slot_count 300), expected $COAL x1"
+[ "$(slot_item 301)" = "$CELL" ] || fail "the GUI's charge slot shows $(slot_item 301), expected $CELL"
+[ "$(slot_item 302)" = "$CORE" ] || fail "the GUI's infusion slot shows $(slot_item 302), expected $CORE"
+echo "  the screen shows: fuel $(slot_item 300) x$(slot_count 300), charge $(slot_item 301) x$(slot_count 301), carrier $(slot_item 302) x$(slot_count 302)" >&2
+
+# A positive menu click: a second coal from the hotbar stacks onto the fuel slot.
+echo "  menu before the clicks: $(ctl menu | jq -c '{carried, slots: [.slots[]? | select(.slot >= 300)]}')" >&2
+ctl command "item replace entity @s hotbar.0 with $COAL 1" >/dev/null
+ctl wait 4 >/dev/null
+echo "  hotbar 0 holds: $(ctl screen | jq -c '[.slots[]? | select(.slot == 0)] | first')" >&2
+echo "  click hotbar 0: $(ctl click-slot 0)" >&2
+ctl wait 2 >/dev/null
+echo "  carried after the pickup: $(ctl menu | jq -c '.carried')" >&2
+echo "  click slot 300: $(ctl click-slot 300)" >&2
+ctl wait 4 >/dev/null
+echo "  menu after the click: $(ctl menu | jq -c '{carried, slots: [.slots[]? | select(.slot >= 300)]}')" >&2
+GUI_SCREEN=$(ctl screen)
+[ "$(slot_item 300)" = "$COAL" ] && [ "$(slot_count 300)" = 2 ] \
+    || fail "the menu click did not stack a second coal: slot 300 is $(slot_item 300) x$(slot_count 300)"
+echo "  a menu click stacked the fuel: $(slot_item 300) x$(slot_count 300)" >&2
+
+# The menu's own rules: a stone is refused by the fuel slot (upstream's slot predicate).
+ctl command "item replace entity @s hotbar.3 with $STONE 1" >/dev/null
+ctl wait 4 >/dev/null
+echo "  click hotbar 3: $(ctl click-slot 3)" >&2
+ctl wait 2 >/dev/null
+echo "  click slot 300 with a stone: $(ctl click-slot 300)" >&2
+ctl wait 4 >/dev/null
+GUI_SCREEN=$(ctl screen)
+[ "$(slot_item 300)" = "$COAL" ] && [ "$(slot_count 300)" = 2 ] \
+    || fail "a stone changed the fuel slot: $(slot_item 300) x$(slot_count 300)"
+echo "  a stone is refused: the fuel slot still holds $(slot_item 300) x$(slot_count 300)" >&2
+ctl click-slot 3 >/dev/null
+ctl wait 2 >/dev/null
+
+SHOT_DIR=${SHOT_DIR:-$TMP/shots}
+mkdir -p "$SHOT_DIR"
+ctl screenshot "$SHOT_DIR/ff-generator-gui.png" >/dev/null || fail "ctl screenshot failed"
+ctl wait 4 >/dev/null
+[ -f "$SHOT_DIR/ff-generator-gui.png" ] || fail "no screenshot at $SHOT_DIR/ff-generator-gui.png"
+echo "  screenshot: $SHOT_DIR/ff-generator-gui.png ($(stat -c%s "$SHOT_DIR/ff-generator-gui.png") bytes, sha256 $(sha256sum "$SHOT_DIR/ff-generator-gui.png" | cut -d' ' -f1))"
+ctl close >/dev/null
+ctl wait 4 >/dev/null
+
+# The client's screen is a copy: the server's own container must hold the same three.
+info "$GUIX" 101 "$GUIZ"
+[ "$FUEL_ITEM" = "$COAL" ] && [ "$FUEL_COUNT" = 2 ] \
+    || fail "the server's fuel slot holds $FUEL_ITEM x$FUEL_COUNT after the menu clicks, expected $COAL x2"
+[ "$CHARGE_ITEM" = "$CELL" ] || fail "the server's charge slot holds $CHARGE_ITEM, expected $CELL"
+[ "$CARRIER" = "$CORE" ] || fail "the server's infusion slot holds $CARRIER, expected $CORE"
+
+if [ "$SELFTEST_GENERATORGUI" = 1 ]; then
+    echo "(selftest: must fail) asserting the energy bar displays 7 FE"
+    [ "$MENU_ENERGY" = 7 ] || fail "selftest: the bar displays $MENU_ENERGY FE (artefact: (250,000/32)*32 = 249,984), so asserting 7 fails - the assertion is alive"
+fi
+}
+
+# `/rftoolspower monitorui X Y Z <nonce>`: the monitor's menu data slots (what its screen draws)
+# as the block entity holds them, then the parsed fields.
+monitorui() { # monitorui X Y Z
+    NONCE=$(( ${NONCE:-0} + 1 ))
+    local line
+    say "rftoolspower monitorui $1 $2 $3 $NONCE"
+    line=$(await_line "nonce=$NONCE")
+    [ -n "$line" ] || fail "no fresh /rftoolspower monitorui reply for nonce $NONCE: $(ctl messages 8 | jq -c '.chat')"
+    eval "$(python3 "$PORT/tools/parse_monitorui.py" "$line")"
+    [ "${ok:-0}" = 1 ] || fail "the monitorui line did not parse: $line"
+    echo "  parsed: level=$UI_LEVEL min=$UI_MIN max=$UI_MAX" >&2
+}
+
+power_monitor_gui_phases() {
+echo "== FG: the power monitor's GUI opens with its two band sliders and a click moves the band =="
+ctl command "gamemode creative" >/dev/null
+ctl command "clear @s" >/dev/null
+MGX=$SX; MGZ=560
+ctl command "execute in minecraft:the_end run tp @s $((MGX + 3)).5 101 $((MGZ + 3)).5" >/dev/null
+ctl wait 20 >/dev/null
+for attempt in 1 2 3; do
+    ctl command "execute in minecraft:the_end run fill $((MGX - 2)) 100 $((MGZ - 2)) $((MGX + 14)) 100 $((MGZ + 6)) minecraft:stone" >/dev/null
+    ctl wait 6 >/dev/null
+    [ "$(block_name "$MGX" 100 "$MGZ")" = minecraft:stone ] && break
+    ctl wait 40 >/dev/null
+done
+[ "$(block_name "$MGX" 100 "$MGZ")" = minecraft:stone ] || fail "no floor under the monitor GUI arena"
+ctl command "execute in minecraft:the_end run fill $((MGX - 2)) 101 $((MGZ - 2)) $((MGX + 14)) 108 $((MGZ + 6)) minecraft:air" >/dev/null
+ctl wait 8 >/dev/null
+
+# A generator seeded to 250,000 FE: the monitor in front of it reads level 3.
+ctl command "clear @s" >/dev/null
+ctl command "give @s $BLOCK[minecraft:block_entity_data={id:\"rftoolspower:coalgenerator_block_entity\",burn:0,burn_max:0,energy:250000}]" >/dev/null
+ctl wait 8 >/dev/null
+place_kept "$MGX" 101 "$MGZ"
+ctl command "clear @s" >/dev/null
+ctl wait 4 >/dev/null
+info "$MGX" 101 "$MGZ"
+expect_energy 250000
+place_monitor "$((MGX + 1))" 101 "$MGZ"
+aim_monitor "$((MGX + 1))" 101 "$MGZ" east
+ctl wait 40 >/dev/null
+monitor "$((MGX + 1))" 101 "$MGZ"
+expect_level 3
+expect_monitor_band 0 0
+
+# Open the monitor's GUI as an empty-hand right click does. Stand due south of it: from the
+# generator's side the aim would pass through the generator's block.
+ctl command "clear @s" >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $((MGX + 1)).5 101 $((MGZ + 2)).5" >/dev/null
+ctl wait 10 >/dev/null
+ctl look-at "$((MGX + 1)).5" 101.5 "$MGZ.5" >/dev/null || fail "cannot aim at the monitor at $((MGX + 1)),101,$MGZ"
+ctl interact "$((MGX + 1))" 101 "$MGZ" >/dev/null || fail "the interact on the monitor failed"
+ctl wait 10 >/dev/null
+GUI_SCREEN=$(ctl screen)
+echo "$GUI_SCREEN" | jq -e '.screen == "container"' >/dev/null || fail "no container screen opened: $GUI_SCREEN"
+echo "$GUI_SCREEN" | jq -e '.title[0].text == "Power Monitor"' >/dev/null || fail "the opened screen is not the monitor's: $(echo "$GUI_SCREEN" | jq -c '.title')"
+MON_SLOTS=$(echo "$GUI_SCREEN" | jq '[.slots[]? | select(.slot >= 300)] | length')
+[ "$MON_SLOTS" = 0 ] || fail "the monitor's hidden slot is listed: $(echo "$GUI_SCREEN" | jq -c '[.slots[]? | select(.slot >= 300)]')"
+MON_TOTAL=$(echo "$GUI_SCREEN" | jq '.slots | length')
+[ "$MON_TOTAL" = 36 ] || fail "the monitor's screen lists $MON_TOTAL slots, expected the 36 player slots (its one container slot is hidden): $(echo "$GUI_SCREEN" | jq -c '[.slots[]? | .slot]')"
+echo "  the screen opened with its one container slot hidden and $MON_TOTAL player slots in all" >&2
+# The screen's origin in absolute GUI pixels, from the first main-inventory slot's widget: the
+# screen places it at (8, 84) (`native_screen`'s inventory_x/inventory_y). `click-at` takes
+# absolute pixels, while `screen_click`'s `at` is window-relative - this click is at ox + 74, 13.
+MON_UI=$(ctl ui)
+MON_RECT=$(jq -c '[.widgets[] | select(.id == "slot-9") | .bounds][0]' <<<"$MON_UI")
+[ "$MON_RECT" != null ] || { echo "$MON_UI" >&2; fail "the monitor screen has no slot-9 widget"; }
+MON_OX=$(jq -r '.[0] - 8 | floor' <<<"$MON_RECT")
+MON_OY=$(jq -r '.[1] - 84 | floor' <<<"$MON_RECT")
+echo "  screen origin $MON_OX,$MON_OY" >&2
+monitorui "$((MGX + 1))" 101 "$MGZ"
+[ "$UI_LEVEL" = 3 ] || fail "the screen's level data is $UI_LEVEL, expected 3"
+[ "$UI_MIN" = 0 ] && [ "$UI_MAX" = 0 ] || fail "the screen's band data is $UI_MIN..$UI_MAX, expected the 0..0 default"
+
+# The maximum track at 60 %: x = 40 + 172*0.60 = 143, the second row's centre y = 33.
+ctl click-at $((MON_OX + 143)) $((MON_OY + 33)) >/dev/null || fail "the click on the maximum slider failed"
+ctl wait 6 >/dev/null
+monitor "$((MGX + 1))" 101 "$MGZ"
+expect_monitor_band 0 60
+monitorui "$((MGX + 1))" 101 "$MGZ"
+[ "$UI_MAX" = 60 ] || fail "the screen's maximum data is $UI_MAX after the click, expected 60"
+echo "  a click at 60 % of the maximum track moved the band to 0..60" >&2
+
+# The minimum track at 20 %: x = 40 + 172*0.20 = 74, the first row's centre y = 19.
+ctl click-at $((MON_OX + 74)) $((MON_OY + 19)) >/dev/null || fail "the click on the minimum slider failed"
+ctl wait 6 >/dev/null
+monitor "$((MGX + 1))" 101 "$MGZ"
+expect_monitor_band 20 60
+monitorui "$((MGX + 1))" 101 "$MGZ"
+[ "$UI_MIN" = 20 ] || fail "the screen's minimum data is $UI_MIN after the click, expected 20"
+
+# The differential: a click between the two rows is no slider and changes nothing.
+ctl click-at $((MON_OX + 126)) $((MON_OY + 26)) >/dev/null || fail "the click between the rows failed"
+ctl wait 6 >/dev/null
+monitor "$((MGX + 1))" 101 "$MGZ"
+expect_monitor_band 20 60
+echo "  a click between the rows left the band at 20..60 (no slider there)" >&2
+
+# The maximum track at 100 %: its right edge.
+ctl click-at $((MON_OX + 212)) $((MON_OY + 33)) >/dev/null || fail "the click at the maximum track's edge failed"
+ctl wait 6 >/dev/null
+monitor "$((MGX + 1))" 101 "$MGZ"
+expect_monitor_band 20 100
+monitorui "$((MGX + 1))" 101 "$MGZ"
+[ "$UI_MAX" = 100 ] || fail "the screen's maximum data is $UI_MAX after the edge click, expected 100"
+
+SHOT_DIR=${SHOT_DIR:-$TMP/shots}
+mkdir -p "$SHOT_DIR"
+ctl screenshot "$SHOT_DIR/fg-monitor-gui.png" >/dev/null || fail "ctl screenshot failed"
+ctl wait 4 >/dev/null
+[ -f "$SHOT_DIR/fg-monitor-gui.png" ] || fail "no screenshot at $SHOT_DIR/fg-monitor-gui.png"
+echo "  screenshot: $SHOT_DIR/fg-monitor-gui.png ($(stat -c%s "$SHOT_DIR/fg-monitor-gui.png") bytes, sha256 $(sha256sum "$SHOT_DIR/fg-monitor-gui.png" | cut -d' ' -f1))"
+ctl close >/dev/null
+ctl wait 4 >/dev/null
+
+if [ "$SELFTEST_MONITORGUI" = 1 ]; then
+    echo "(selftest: must fail) asserting the maximum slider displays 7 %"
+    [ "$UI_MAX" = 7 ] || fail "selftest: the maximum displays $UI_MAX % (artefact: the 100 % edge click), so asserting 7 fails - the assertion is alive"
+fi
+}
+
+# `/rftoolspower dimui X Y Z <nonce>`: the dimensional cell's menu data slots (what its screen
+# draws) and the six faces, then the parsed fields.
+dimui() { # dimui X Y Z
+    NONCE=$(( ${NONCE:-0} + 1 ))
+    local line
+    say "rftoolspower dimui $1 $2 $3 $NONCE"
+    line=$(await_line "nonce=$NONCE")
+    [ -n "$line" ] || fail "no fresh /rftoolspower dimui reply for nonce $NONCE: $(ctl messages 8 | jq -c '.chat')"
+    eval "$(python3 "$PORT/tools/parse_dimui.py" "$line")"
+    [ "${ok:-0}" = 1 ] || fail "the dimui line did not parse: $line"
+    echo "  parsed: bar=$UI_BAR/1000 inserted=${UI_INS}k extracted=${UI_EXT}k sides=$UI_SIDES" >&2
+}
+
+expect_dim_sides() { # expect_dim_sides MODE -> all six faces read MODE
+    local want="$1,$1,$1,$1,$1,$1"
+    [ "$DSIDES" = "$want" ] || fail "the cell's faces read $DSIDES, expected six $1"
+}
+
+dimcell_gui_phases() {
+echo "== FH: the dimensional cell's GUI opens with its three slots, its energy bar and its four buttons =="
+DIM_CELL_ITEM=rftoolspower:dimensionalcell_simple
+DIM_CARD_ITEM=rftoolspower:powercell_card
+ctl command "gamemode creative" >/dev/null
+ctl command "clear @s" >/dev/null
+FHX=$SX; FHZ=620
+ctl command "execute in minecraft:the_end run tp @s $((FHX + 4)).5 101 $((FHZ + 4)).5" >/dev/null
+ctl wait 20 >/dev/null
+for attempt in 1 2 3; do
+    ctl command "execute in minecraft:the_end run fill $((FHX - 2)) 100 $((FHZ - 2)) $((FHX + 14)) 100 $((FHZ + 6)) minecraft:stone" >/dev/null
+    ctl wait 6 >/dev/null
+    [ "$(block_name "$FHX" 100 "$FHZ")" = minecraft:stone ] && break
+    ctl wait 40 >/dev/null
+done
+[ "$(block_name "$FHX" 100 "$FHZ")" = minecraft:stone ] || fail "no floor under the dimensional cell's GUI arena"
+ctl command "execute in minecraft:the_end run fill $((FHX - 2)) 101 $((FHZ - 2)) $((FHX + 14)) 108 $((FHZ + 6)) minecraft:air" >/dev/null
+ctl wait 8 >/dev/null
+
+# A simple cell seeded to half its store, with the lifetime counters the Stats button clears.
+ctl command "give @s $DIM_CELL_ITEM[minecraft:block_entity_data={id:\"rftoolspower:dimensionalcell_block_entity\",energy:125000,inserted:5000,extracted:9000}]" >/dev/null
+ctl wait 8 >/dev/null
+place_held "$FHX" 101 "$FHZ" "$DIM_CELL_ITEM"
+ctl command "clear @s" >/dev/null
+ctl wait 4 >/dev/null
+dim_cell_state "$FHX" 101 "$FHZ"
+[ "$DNETWORK" = 125000 ] && [ "$DNCAP" = 250000 ] \
+    || fail "the placed cell reads $DNETWORK/$DNCAP, expected the seeded 125,000/250,000"
+dimui "$FHX" 101 "$FHZ"
+[ "$UI_BAR" = 500 ] || fail "the bar reads $UI_BAR per mille, expected 125,000/250,000 = 500"
+[ "$UI_INS" = 5 ] && [ "$UI_EXT" = 9 ] \
+    || fail "the counters read ${UI_INS}k/${UI_EXT}k, expected the seeded 5k/9k"
+echo "  a 125,000/250,000 cell: bar=$UI_BAR (half), inserted=${UI_INS}k extracted=${UI_EXT}k" >&2
+
+# Open the cell's GUI as an empty-hand right click does.
+ctl command "execute in minecraft:the_end run tp @s $((FHX + 2)).5 101 $((FHZ + 2)).5" >/dev/null
+ctl wait 10 >/dev/null
+ctl look-at "$FHX.5" 101.5 "$FHZ.5" >/dev/null || fail "cannot aim at the dimensional cell at $FHX,101,$FHZ"
+ctl interact "$FHX" 101 "$FHZ" >/dev/null || fail "the interact on the dimensional cell failed"
+ctl wait 10 >/dev/null
+GUI_SCREEN=$(ctl screen)
+echo "$GUI_SCREEN" | jq -e '.screen == "container"' >/dev/null || fail "no container screen opened: $GUI_SCREEN"
+echo "$GUI_SCREEN" | jq -e '.title[0].text | startswith("Dimensional Cell")' >/dev/null || fail "the opened screen is not the cell's: $(echo "$GUI_SCREEN" | jq -c '.title')"
+FH_SLOTS=$(echo "$GUI_SCREEN" | jq '[.slots[]? | select(.slot >= 300 and .slot <= 302)] | length')
+[ "$FH_SLOTS" = 3 ] || fail "the cell's menu shows $FH_SLOTS of its three container slots: $(echo "$GUI_SCREEN" | jq -c '[.slots[]? | select(.slot >= 300)]')"
+echo "  the screen opened with slots 300-302 and $(echo "$GUI_SCREEN" | jq '.slots | length') slots in all" >&2
+FH_UI=$(ctl ui)
+FH_RECT=$(jq -c '[.widgets[] | select(.id == "slot-9") | .bounds][0]' <<<"$FH_UI")
+[ "$FH_RECT" != null ] || { echo "$FH_UI" >&2; fail "the cell screen has no slot-9 widget"; }
+FH_OX=$(jq -r '.[0] - 10 | floor' <<<"$FH_RECT")
+FH_OY=$(jq -r '.[1] - 70 | floor' <<<"$FH_RECT")
+echo "  screen origin $FH_OX,$FH_OY" >&2
+
+# The three all-faces buttons (GuiDimensionalCell.init), read back from the server's own faces.
+ctl click-at $((FH_OX + 156)) $((FH_OY + 34)) >/dev/null || fail "the In button click failed"
+ctl wait 6 >/dev/null
+dim_cell_state "$FHX" 101 "$FHZ"
+expect_dim_sides input
+echo "  In: six input faces" >&2
+ctl click-at $((FH_OX + 156)) $((FH_OY + 51)) >/dev/null || fail "the Out button click failed"
+ctl wait 6 >/dev/null
+dim_cell_state "$FHX" 101 "$FHZ"
+expect_dim_sides output
+echo "  Out: six output faces" >&2
+ctl click-at $((FH_OX + 156)) $((FH_OY + 17)) >/dev/null || fail "the None button click failed"
+ctl wait 6 >/dev/null
+dim_cell_state "$FHX" 101 "$FHZ"
+expect_dim_sides none
+echo "  None: six NONE faces" >&2
+# The differential: a click between the columns is no button and changes nothing.
+ctl click-at $((FH_OX + 138)) $((FH_OY + 34)) >/dev/null || fail "the between-buttons click failed"
+ctl wait 6 >/dev/null
+dim_cell_state "$FHX" 101 "$FHZ"
+expect_dim_sides none
+echo "  a click between the buttons left the six faces NONE" >&2
+
+# The Stats button clears both lifetime counters.
+ctl click-at $((FH_OX + 116)) $((FH_OY + 17)) >/dev/null || fail "the Stats button click failed"
+ctl wait 6 >/dev/null
+dimui "$FHX" 101 "$FHZ"
+[ "$UI_INS" = 0 ] && [ "$UI_EXT" = 0 ] \
+    || fail "Stats left the counters at ${UI_INS}k/${UI_EXT}k, expected 0k/0k"
+echo "  Stats: inserted/extracted 5k/9k -> ${UI_INS}k/${UI_EXT}k" >&2
+
+# The bar tracks the store: a cell item in the charge slot drains the pool, and the bar falls to
+# the drained store's own ratio.
+ctl command "item replace entity @s hotbar.0 with $CELL 1" >/dev/null
+ctl wait 4 >/dev/null
+ctl click-slot 0 >/dev/null
+ctl wait 2 >/dev/null
+ctl click-slot 302 >/dev/null
+ctl wait 20 >/dev/null
+ctl click-slot 302 >/dev/null
+ctl wait 2 >/dev/null
+ctl click-slot 0 >/dev/null
+ctl wait 6 >/dev/null
+dim_cell_state "$FHX" 101 "$FHZ"
+dimui "$FHX" 101 "$FHZ"
+[ "$DNETWORK" = 0 ] || fail "the charge slot left $DNETWORK FE in the pool, expected 0 after the drain"
+[ "$UI_BAR" = 0 ] || fail "the bar reads $UI_BAR after the drain, expected 0 (it tracks the store)"
+echo "  the charge slot drained the 125,000 FE pool: bar $UI_BAR == $DNETWORK of $DNCAP" >&2
+
+# A linked card clicked into the link slot binds the cell (upstream's onUpdateSlot(0)).
+ctl command "clear @s" >/dev/null
+ctl command "give @s $DIM_CARD_ITEM[rftoolspower:powercard_data={id:41}] 1" >/dev/null
+ctl wait 6 >/dev/null
+ctl click-slot 0 >/dev/null
+ctl wait 2 >/dev/null
+ctl click-slot 300 >/dev/null
+ctl wait 6 >/dev/null
+dim_cell_state "$FHX" 101 "$FHZ"
+[ "$DNET" = 41 ] || fail "a card in the link slot left the cell at net=$DNET, expected 41"
+echo "  a card in the link slot bound the cell to channel 41" >&2
+# The menu's own rule: a stone is refused by the card slot.
+ctl command "item replace entity @s hotbar.3 with $STONE 1" >/dev/null
+ctl wait 4 >/dev/null
+ctl click-slot 3 >/dev/null
+ctl wait 2 >/dev/null
+ctl click-slot 300 >/dev/null
+ctl wait 4 >/dev/null
+GUI_SCREEN=$(ctl screen)
+[ "$(echo "$GUI_SCREEN" | jq -r '[.slots[]? | select(.slot == 300) | .item] | first // "empty"')" = "$DIM_CARD_ITEM" ] \
+    || fail "a stone changed the link slot: $(echo "$GUI_SCREEN" | jq -c '[.slots[]? | select(.slot == 300)]')"
+echo "  a stone is refused: the link slot still holds the card" >&2
+ctl click-slot 3 >/dev/null
+ctl wait 2 >/dev/null
+
+SHOT_DIR=${SHOT_DIR:-$TMP/shots}
+mkdir -p "$SHOT_DIR"
+ctl screenshot "$SHOT_DIR/fh-dimcell-gui.png" >/dev/null || fail "ctl screenshot failed"
+ctl wait 4 >/dev/null
+[ -f "$SHOT_DIR/fh-dimcell-gui.png" ] || fail "no screenshot at $SHOT_DIR/fh-dimcell-gui.png"
+echo "  screenshot: $SHOT_DIR/fh-dimcell-gui.png ($(stat -c%s "$SHOT_DIR/fh-dimcell-gui.png") bytes, sha256 $(sha256sum "$SHOT_DIR/fh-dimcell-gui.png" | cut -d' ' -f1))"
+ctl close >/dev/null
+ctl wait 4 >/dev/null
+
+if [ "$SELFTEST_DIMCELLGUI" = 1 ]; then
+    echo "(selftest: must fail) asserting the energy bar displays 7 per mille"
+    [ "$UI_BAR" = 7 ] || fail "selftest: the bar displays $UI_BAR (artefact: 0 after the charge drained the cell), so asserting 7 fails - the assertion is alive"
+fi
+}
+
+# --- the blazing generator's GUI (slice 38) ------------------------------
+# `/rftoolspower blazeui X Y Z <nonce>`: the blazing generator's menu data slots (what its screen
+# draws), parsed into BZUI_ENERGY/BZUI_CAPACITY/BZUI_RATE0..3/BZUI_T.
+blazeui() { # blazeui X Y Z
+    NONCE=$(( ${NONCE:-0} + 1 ))
+    local line
+    say "rftoolspower blazeui $1 $2 $3 $NONCE"
+    line=$(await_line "nonce=$NONCE")
+    [ -n "$line" ] || fail "no fresh /rftoolspower blazeui reply for nonce $NONCE: $(ctl messages 8 | jq -c '.chat')"
+    eval "$(python3 "$PORT/tools/parse_blazeui.py" "$line")"
+    [ "${ok:-0}" = 1 ] || fail "the blazeui line did not parse: $line"
+    echo "  $line" >&2
+}
+
+blazing_gui_phases() {
+echo "== FI: the blazing generator's GUI opens with its four rod slots, its energy bar and four rate labels =="
+blazing_arena
+# This band (z 180..192) has no floor yet: fill it before putting the player down (a tp into
+# the void followed by the fill leaves it below, the arena's own trap).
+local attempt
+for attempt in 1 2 3; do
+    ctl command "execute in minecraft:the_end run fill $((SX - 6)) 100 180 $((SX + 8)) 100 192 minecraft:stone" >/dev/null
+    ctl wait 6 >/dev/null
+    [ "$(block_name "$SX" 100 184)" = minecraft:stone ] && break
+    ctl wait 40 >/dev/null
+done
+[ "$(block_name "$SX" 100 184)" = minecraft:stone ] || fail "no floor under the blazing GUI arena"
+ctl command "execute in minecraft:the_end run fill $((SX - 6)) 101 180 $((SX + 8)) 108 192 minecraft:air" >/dev/null
+ctl wait 6 >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $((SX + 1)).5 101 184.5" >/dev/null
+ctl wait 20 >/dev/null
+place_blazing "$SX" 101 184
+# Two rods with different ceilings (60 and 10) and long lives: the four labels must differ.
+hold_rod 20000
+ctl command "item replace entity @s hotbar.1 with $ROD_ITEM[rftoolspower:blazing_rod_data={steps:64,time:600,quality:10000,duration:20000}] 1" >/dev/null
+ctl wait 4 >/dev/null
+# An empty hand opens the menu (upstream's useWithoutItem); hotbar slot 3 holds nothing.
+ctl select 3 >/dev/null
+ctl wait 2 >/dev/null
+ctl interact "$SX" 101 184 >/dev/null || fail "the interact on the blazing generator failed"
+ctl wait 10 >/dev/null
+GUI_SCREEN=$(ctl screen)
+echo "$GUI_SCREEN" | jq -e '.screen == "container"' >/dev/null || fail "no container screen opened: $GUI_SCREEN"
+echo "$GUI_SCREEN" | jq -e '.title[0].text | startswith("Blazing Generator")' >/dev/null \
+    || fail "the opened screen is not the blazing generator's: $(echo "$GUI_SCREEN" | jq -c '.title')"
+FI_SLOTS=$(echo "$GUI_SCREEN" | jq '[.slots[]? | select(.slot >= 300 and .slot <= 303)] | length')
+[ "$FI_SLOTS" = 4 ] || fail "the blazing menu shows $FI_SLOTS of its four rod slots: $(echo "$GUI_SCREEN" | jq -c '[.slots[]? | select(.slot >= 300)]')"
+echo "  the screen opened with slots 300-303 and $(echo "$GUI_SCREEN" | jq '.slots | length') slots in all" >&2
+FI_UI=$(ctl ui)
+FI_RECT=$(jq -c '[.widgets[] | select(.id == "slot-9") | .bounds][0]' <<<"$FI_UI")
+[ "$FI_RECT" != null ] || { echo "$FI_UI" >&2; fail "the blazing screen has no slot-9 widget"; }
+FI_OX=$(jq -r '.[0] - 10 | floor' <<<"$FI_RECT")
+FI_OY=$(jq -r '.[1] - 70 | floor' <<<"$FI_RECT")
+echo "  screen origin $FI_OX,$FI_OY" >&2
+# The menu's own rod rule: two rods go in, each through its slot.
+ctl click-slot 0 >/dev/null
+ctl wait 2 >/dev/null
+ctl click-slot 300 >/dev/null
+ctl wait 2 >/dev/null
+ctl click-slot 1 >/dev/null
+ctl wait 2 >/dev/null
+ctl click-slot 301 >/dev/null
+ctl wait 6 >/dev/null
+GUI_SCREEN=$(ctl screen)
+FI_RODA=$(echo "$GUI_SCREEN" | jq -r '[.slots[]? | select(.slot == 300) | .item] | first // "empty"')
+FI_RODB=$(echo "$GUI_SCREEN" | jq -r '[.slots[]? | select(.slot == 301) | .item] | first // "empty"')
+[ "$FI_RODA" = "$ROD_ITEM" ] && [ "$FI_RODB" = "$ROD_ITEM" ] \
+    || fail "the menu rod slots hold '$FI_RODA'/'$FI_RODB', expected two rods"
+echo "  two rods went into the menu's slots 300/301" >&2
+# The menu's own rod rule: a stone is refused by the rod slots.
+ctl command "item replace entity @s hotbar.3 with $STONE 1" >/dev/null
+ctl wait 4 >/dev/null
+ctl click-slot 3 >/dev/null
+ctl wait 2 >/dev/null
+ctl click-slot 302 >/dev/null
+ctl wait 4 >/dev/null
+GUI_SCREEN=$(ctl screen)
+[ "$(echo "$GUI_SCREEN" | jq -r '[.slots[]? | select(.slot == 302) | .item] | first // "empty"')" = "empty" ] \
+    || fail "a stone went into rod slot 2: $(echo "$GUI_SCREEN" | jq -c '[.slots[]? | select(.slot == 302)]')"
+ctl click-slot 3 >/dev/null
+ctl wait 2 >/dev/null
+echo "  a stone is refused: rod slot 2 stayed empty" >&2
+# Wait for both slots to settle on their own ceilings (60 needs 556 ticks; 10 comes earlier).
+SETTLED=0
+for _ in $(seq 1 45); do
+    blazing "$SX" 101 184
+    [ "$BZ_RFT0" = "60.000000" ] && { SETTLED=1; break; }
+    ctl wait 20 >/dev/null
+done
+[ "$SETTLED" = 1 ] || fail "the rate settled at $BZ_RFT0 after its rod's whole ramp, expected the ceiling 60"
+[ "$BZ_RFT1" = "10.000000" ] || fail "slot 1's rate is $BZ_RFT1, expected its own 10 ceiling"
+# The labels draw from the menu's data slots: each must be the readout's (int) rft.
+blazeui "$SX" 101 184
+[ "$BZUI_RATE0" = "${BZ_RFT0%%.*}" ] || fail "label gen0 reads $BZUI_RATE0, the readout's (int) rft is ${BZ_RFT0%%.*}"
+[ "$BZUI_RATE1" = "${BZ_RFT1%%.*}" ] || fail "label gen1 reads $BZUI_RATE1, the readout's (int) rft is ${BZ_RFT1%%.*}"
+[ "$BZUI_RATE2" = "${BZ_RFT2%%.*}" ] || fail "label gen2 reads $BZUI_RATE2, the readout's (int) rft is ${BZ_RFT2%%.*}"
+[ "$BZUI_RATE3" = "${BZ_RFT3%%.*}" ] || fail "label gen3 reads $BZUI_RATE3, the readout's (int) rft is ${BZ_RFT3%%.*}"
+echo "  the four labels read $BZUI_RATE0/$BZUI_RATE1/$BZUI_RATE2/$BZUI_RATE3, the readout's (int) rft values" >&2
+# The energy bar's data are the store in 32-FE units (the wire's short): the two readouts
+# sandwich it, so a bar that did not follow the store falls outside.
+blazeui "$SX" 101 184
+U0=$BZUI_ENERGY
+blazing "$SX" 101 184
+EA=$BZ_ENERGY
+ctl wait 20 >/dev/null
+blazeui "$SX" 101 184
+U1=$BZUI_ENERGY
+blazing "$SX" 101 184
+EB=$BZ_ENERGY
+echo "  the bar: $U0 -> $U1 while the store: $EA -> $EB" >&2
+[ "$U1" -gt "$U0" ] || fail "the bar did not follow the store: $U0 -> $U1"
+[ $(( U1 % 32 )) = 0 ] || fail "the bar slot is not in 32-FE units: $U1"
+[ "$U1" -ge $(( EA / 32 * 32 )) ] || fail "the bar reads $U1, below the earlier store $EA"
+[ "$U1" -le "$EB" ] || fail "the bar reads $U1, above the later store $EB"
+# The differential: the bar is no control - a click on it changes nothing.
+RATE0=$BZ_RFT0; RATE1=$BZ_RFT1
+ctl click-at $((FI_OX + 169)) $((FI_OY + 26)) >/dev/null || fail "the bar click failed"
+ctl wait 6 >/dev/null
+blazing "$SX" 101 184
+[ "$BZ_RFT0" = "$RATE0" ] && [ "$BZ_RFT1" = "$RATE1" ] \
+    || fail "a click on the bar changed the rates: $RATE0/$RATE1 -> $BZ_RFT0/$BZ_RFT1"
+expect_bz_rod 0 "$ROD_ITEM"
+expect_bz_rod 1 "$ROD_ITEM"
+echo "  a click on the bar left the rates and the two rods alone" >&2
+SHOT_DIR=${SHOT_DIR:-$TMP/shots}
+mkdir -p "$SHOT_DIR"
+ctl screenshot "$SHOT_DIR/fi-blazing-gui.png" >/dev/null || fail "ctl screenshot failed"
+ctl wait 4 >/dev/null
+[ -f "$SHOT_DIR/fi-blazing-gui.png" ] || fail "no screenshot at $SHOT_DIR/fi-blazing-gui.png"
+echo "  screenshot: $SHOT_DIR/fi-blazing-gui.png ($(stat -c%s "$SHOT_DIR/fi-blazing-gui.png") bytes, sha256 $(sha256sum "$SHOT_DIR/fi-blazing-gui.png" | cut -d' ' -f1))"
+ctl close >/dev/null
+ctl wait 4 >/dev/null
+if [ "$SELFTEST_BLAZINGGUI" = 1 ]; then
+    echo "(selftest: must fail) asserting gen0 reads one more than the readout"
+    [ "$BZUI_RATE0" = "$(( ${BZ_RFT0%%.*} + 1 ))" ] || fail "selftest: the label reads $BZUI_RATE0 (readout ${BZ_RFT0%%.*}), so asserting $(( ${BZ_RFT0%%.*} + 1 )) fails - the assertion is alive"
+fi
+}
+
+# --- the blazing agitator's GUI (slice 39) -------------------------------
+# `/rftoolspower agitateui X Y Z <nonce>`: the agitator's menu data slots (what its screen
+# draws), parsed into AGUI_ENERGY/AGUI_CAPACITY/AGUI_LOCKS/AGUI_RS/AGUI_T.
+agitateui() { # agitateui X Y Z
+    NONCE=$(( ${NONCE:-0} + 1 ))
+    local line
+    say "rftoolspower agitateui $1 $2 $3 $NONCE"
+    line=$(await_line "nonce=$NONCE")
+    [ -n "$line" ] || fail "no fresh /rftoolspower agitateui reply for nonce $NONCE: $(ctl messages 8 | jq -c '.chat')"
+    eval "$(python3 "$PORT/tools/parse_agitateui.py" "$line")"
+    [ "${ok:-0}" = 1 ] || fail "the agitateui line did not parse: $line"
+    echo "  $line" >&2
+}
+
+# `/rftoolspower infuserui X Y Z <nonce>`: the infuser's menu data slots (what its screen
+# draws), parsed into INUI_ENERGY/INUI_CAPACITY/INUI_T.
+infuserui() { # infuserui X Y Z
+    NONCE=$(( ${NONCE:-0} + 1 ))
+    local line
+    say "rftoolspower infuserui $1 $2 $3 $NONCE"
+    line=$(await_line "nonce=$NONCE")
+    [ -n "$line" ] || fail "no fresh /rftoolspower infuserui reply for nonce $NONCE: $(ctl messages 8 | jq -c '.chat')"
+    eval "$(python3 "$PORT/tools/parse_infuserui.py" "$line")"
+    [ "${ok:-0}" = 1 ] || fail "the infuserui line did not parse: $line"
+    echo "  $line" >&2
+}
+
+agitator_gui_phases() {
+echo "== FJ: the blazing agitator's GUI opens with its eighteen slots, its energy bar, its nine lock toggles and its redstone widget =="
+GJX=$SX; GJZ=176
+local attempt
+for attempt in 1 2 3; do
+    ctl command "execute in minecraft:the_end run fill $((GJX - 6)) 100 170 $((GJX + 8)) 100 182 minecraft:stone" >/dev/null
+    ctl wait 6 >/dev/null
+    [ "$(block_name "$GJX" 100 "$GJZ")" = minecraft:stone ] && break
+    ctl wait 40 >/dev/null
+done
+[ "$(block_name "$GJX" 100 "$GJZ")" = minecraft:stone ] || fail "no floor under the agitator's GUI arena"
+ctl command "execute in minecraft:the_end run fill $((GJX - 6)) 101 170 $((GJX + 8)) 108 182 minecraft:air" >/dev/null
+ctl wait 6 >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $((GJX + 1)).5 101 $GJZ.5" >/dev/null
+ctl wait 20 >/dev/null
+ctl command "clear @s" >/dev/null
+ctl wait 4 >/dev/null
+energised_agitator "$GJX" 101 "$GJZ" 40000
+# The rod waits in hotbar 0 while an empty hand opens the menu (upstream's useWithoutItem); the
+# slab's upper face is the aim. Selecting a hotbar slot while a menu is open is not done: the
+# rod is given first, then the empty hotbar slot 2 is selected.
+hold_rod 600
+ctl command "item replace entity @s hotbar.1 with minecraft:air" >/dev/null
+ctl wait 2 >/dev/null
+ctl select 2 >/dev/null
+ctl wait 2 >/dev/null
+# The empty-hand use is retried: a run once read `screen=playing` right after the interaction
+# (the click had been delivered, the menu had not), and a retry costs a second where a whole
+# hosted run costs an hour. An interact while a menu is already open is tolerated.
+for attempt in 1 2 3; do
+    ctl look-at "$GJX.5" 101.25 "$GJZ.5" >/dev/null || fail "cannot aim at the agitator at $GJX,101,$GJZ"
+    ctl interact "$GJX" 101 "$GJZ" up >/dev/null 2>&1 || true
+    ctl wait 10 >/dev/null
+    GUI_SCREEN=$(ctl screen)
+    [ "$(echo "$GUI_SCREEN" | jq -r '.screen')" = container ] && break
+    echo "  the agitator's menu did not open on attempt $attempt ($GUI_SCREEN); retrying" >&2
+    ctl wait 20 >/dev/null
+done
+echo "$GUI_SCREEN" | jq -e '.screen == "container"' >/dev/null || fail "no container screen opened: $GUI_SCREEN"
+echo "$GUI_SCREEN" | jq -e '.title[0].text | startswith("Blazing Agitator")' >/dev/null \
+    || fail "the opened screen is not the agitator's: $(echo "$GUI_SCREEN" | jq -c '.title')"
+FJ_SLOTS=$(echo "$GUI_SCREEN" | jq '[.slots[]? | select(.slot >= 300 and .slot <= 317)] | length')
+[ "$FJ_SLOTS" = 18 ] || fail "the agitator menu shows $FJ_SLOTS of its eighteen slots: $(echo "$GUI_SCREEN" | jq -c '[.slots[]? | select(.slot >= 300)]')"
+echo "  the screen opened with slots 300-317 and $(echo "$GUI_SCREEN" | jq '.slots | length') slots in all" >&2
+FJ_UI=$(ctl ui)
+FJ_RECT=$(jq -c '[.widgets[] | select(.id == "slot-9") | .bounds][0]' <<<"$FJ_UI")
+[ "$FJ_RECT" != null ] || { echo "$FJ_UI" >&2; fail "the agitator screen has no slot-9 widget"; }
+FJ_OX=$(jq -r '.[0] - 10 | floor' <<<"$FJ_RECT")
+FJ_OY=$(jq -r '.[1] - 70 | floor' <<<"$FJ_RECT")
+echo "  screen origin $FJ_OX,$FJ_OY" >&2
+
+# The nine lock toggles: lock00 (at 88,34) toggles box slot 0, and the readout and the menu's
+# data slots agree because both read the same saved locks.
+agitator "$GJX" 101 "$GJZ"
+expect_ag_lock 0 0
+agitateui "$GJX" 101 "$GJZ"
+[ "$AGUI_LOCKS" = 000000000 ] || fail "the menu's locks read $AGUI_LOCKS before any press"
+ctl click-at $((FJ_OX + 88)) $((FJ_OY + 34)) >/dev/null || fail "the lock00 click failed"
+ctl wait 6 >/dev/null
+agitator "$GJX" 101 "$GJZ"
+expect_ag_lock 0 1
+agitateui "$GJX" 101 "$GJZ"
+[ "$AGUI_LOCKS" = 100000000 ] || fail "the menu's locks read $AGUI_LOCKS after pressing lock00, expected 100000000"
+echo "  a press on lock00 set lock 0: the readout and the menu data agree" >&2
+ctl click-at $((FJ_OX + 88)) $((FJ_OY + 34)) >/dev/null || fail "the second lock00 click failed"
+ctl wait 6 >/dev/null
+agitator "$GJX" 101 "$GJZ"
+expect_ag_lock 0 0
+# The differential: a click between two toggles is no button and changes nothing.
+ctl click-at $((FJ_OX + 93)) $((FJ_OY + 34)) >/dev/null || fail "the between-toggles click failed"
+ctl wait 6 >/dev/null
+agitator "$GJX" 101 "$GJZ"
+expect_ag_lock 0 0
+agitateui "$GJX" 101 "$GJZ"
+[ "$AGUI_LOCKS" = 000000000 ] || fail "a click between the toggles changed the locks: $AGUI_LOCKS"
+echo "  a press between two toggles changed nothing (the differential)" >&2
+
+# The redstone widget (at 14,52) cycles Ignored -> Off -> On, and the mode gates the tick: a
+# redstone block beside a powered agitator in Off freezes the store, in On it spends 10 a tick.
+ctl command "execute in minecraft:the_end run setblock $((GJX - 1)) 101 $GJZ minecraft:redstone_block" >/dev/null
+ctl wait 6 >/dev/null
+[ "$(block_name "$((GJX - 1))" 101 "$GJZ")" = minecraft:redstone_block ] || fail "the redstone block did not place"
+agitateui "$GJX" 101 "$GJZ"
+[ "$AGUI_RS" = ignored ] || fail "the agitator's redstone mode is $AGUI_RS, expected ignored"
+ctl click-at $((FJ_OX + 14)) $((FJ_OY + 52)) >/dev/null || fail "the redstone widget click failed"
+ctl wait 6 >/dev/null
+agitateui "$GJX" 101 "$GJZ"
+[ "$AGUI_RS" = off ] || fail "the redstone widget reads $AGUI_RS after one press, expected off"
+agitator "$GJX" 101 "$GJZ"
+O_E0=$AG_ENERGY; O_T0=$AG_T
+ctl wait 30 >/dev/null
+agitator "$GJX" 101 "$GJZ"
+[ "$AG_ENERGY" = "$O_E0" ] || fail "an Off-mode agitator beside a redstone block spent FE: $O_E0 -> $AG_ENERGY"
+echo "  Off + powered: the store held $O_E0 FE over $((AG_T - O_T0)) ticks" >&2
+ctl click-at $((FJ_OX + 14)) $((FJ_OY + 52)) >/dev/null || fail "the second redstone widget click failed"
+ctl wait 6 >/dev/null
+agitateui "$GJX" 101 "$GJZ"
+[ "$AGUI_RS" = on ] || fail "the redstone widget reads $AGUI_RS after two presses, expected on"
+agitator "$GJX" 101 "$GJZ"
+N_E0=$AG_ENERGY; N_T0=$AG_T
+ctl wait 30 >/dev/null
+agitator "$GJX" 101 "$GJZ"
+N_DT=$((AG_T - N_T0)); N_DE=$((N_E0 - AG_ENERGY))
+[ "$N_DT" -ge 20 ] || fail "only $N_DT ticks passed; the window is too small to assert"
+[ "$N_DE" = $((10 * N_DT)) ] || fail "an On-mode powered agitator spent $N_DE over $N_DT ticks, expected $((10 * N_DT))"
+echo "  On + powered: the store fell $N_DE over $N_DT ticks (10 a tick)" >&2
+ctl click-at $((FJ_OX + 14)) $((FJ_OY + 52)) >/dev/null || fail "the third redstone widget click failed"
+ctl wait 6 >/dev/null
+agitateui "$GJX" 101 "$GJZ"
+[ "$AGUI_RS" = ignored ] || fail "the redstone widget reads $AGUI_RS after three presses, expected ignored"
+ctl command "execute in minecraft:the_end run setblock $((GJX - 1)) 101 $GJZ minecraft:air" >/dev/null
+ctl wait 4 >/dev/null
+
+# The menu's own rod rule: a rod goes into slot 300, a stone is refused by slot 301.
+ctl click-slot 0 >/dev/null
+ctl wait 2 >/dev/null
+ctl click-slot 300 >/dev/null
+ctl wait 6 >/dev/null
+GUI_SCREEN=$(ctl screen)
+[ "$(echo "$GUI_SCREEN" | jq -r '[.slots[]? | select(.slot == 300) | .item] | first // "empty"')" = "$ROD_ITEM" ] \
+    || fail "the rod did not land in menu slot 300: $(echo "$GUI_SCREEN" | jq -c '[.slots[]? | select(.slot == 300)]')"
+echo "  a rod went into the menu's slot 300" >&2
+ctl command "item replace entity @s hotbar.3 with $STONE 1" >/dev/null
+ctl wait 4 >/dev/null
+ctl click-slot 3 >/dev/null
+ctl wait 2 >/dev/null
+ctl click-slot 301 >/dev/null
+ctl wait 4 >/dev/null
+GUI_SCREEN=$(ctl screen)
+[ "$(echo "$GUI_SCREEN" | jq -r '[.slots[]? | select(.slot == 301) | .item] | first // "empty"')" = "empty" ] \
+    || fail "a stone went into rod slot 1: $(echo "$GUI_SCREEN" | jq -c '[.slots[]? | select(.slot == 301)]')"
+ctl click-slot 3 >/dev/null
+ctl wait 2 >/dev/null
+echo "  a stone is refused: rod slot 1 stayed empty" >&2
+
+# The energy bar's data are the store in 32-FE units (the wire's short): the two readouts
+# sandwich it, so a bar that did not follow the store falls outside.
+agitateui "$GJX" 101 "$GJZ"
+U0=$AGUI_ENERGY
+agitator "$GJX" 101 "$GJZ"
+EA=$AG_ENERGY
+ctl wait 20 >/dev/null
+agitateui "$GJX" 101 "$GJZ"
+U1=$AGUI_ENERGY
+agitator "$GJX" 101 "$GJZ"
+EB=$AG_ENERGY
+echo "  the bar: $U0 -> $U1 while the store: $EA -> $EB" >&2
+[ "$U1" -lt "$U0" ] || fail "the bar did not follow the falling store: $U0 -> $U1"
+[ $(( U1 % 32 )) = 0 ] || fail "the bar slot is not in 32-FE units: $U1"
+[ "$U1" -le "$EA" ] || fail "the bar reads $U1, above the earlier store $EA"
+[ "$U1" -ge $(( EB / 32 * 32 )) ] || fail "the bar reads $U1, below the later store $EB"
+
+SHOT_DIR=${SHOT_DIR:-$TMP/shots}
+mkdir -p "$SHOT_DIR"
+ctl screenshot "$SHOT_DIR/fj-agitator-gui.png" >/dev/null || fail "ctl screenshot failed"
+ctl wait 4 >/dev/null
+[ -f "$SHOT_DIR/fj-agitator-gui.png" ] || fail "no screenshot at $SHOT_DIR/fj-agitator-gui.png"
+echo "  screenshot: $SHOT_DIR/fj-agitator-gui.png ($(stat -c%s "$SHOT_DIR/fj-agitator-gui.png") bytes, sha256 $(sha256sum "$SHOT_DIR/fj-agitator-gui.png" | cut -d' ' -f1))"
+ctl close >/dev/null
+ctl wait 4 >/dev/null
+if [ "$SELFTEST_AGITATORGUI" = 1 ]; then
+    echo "(selftest: must fail) asserting lock00 is 1 after it was pressed off"
+    [ "${AGUI_LOCKS:0:1}" = 1 ] || fail "selftest: lock00 reads ${AGUI_LOCKS:0:1} (artefact: pressed off, locks=$AGUI_LOCKS), so asserting 1 fails - the assertion is alive"
+fi
+}
+
+# --- the blazing infuser's GUI (slice 40) --------------------------------
+infuser_gui_phases() {
+echo "== FK: the blazing infuser's GUI opens with its three slots, its energy bar and the rod/catalyst slot rules =="
+GJX=$SX; GJZ=190
+local attempt
+for attempt in 1 2 3; do
+    ctl command "execute in minecraft:the_end run fill $((GJX - 6)) 100 184 $((GJX + 8)) 100 196 minecraft:stone" >/dev/null
+    ctl wait 6 >/dev/null
+    [ "$(block_name "$GJX" 100 "$GJZ")" = minecraft:stone ] && break
+    ctl wait 40 >/dev/null
+done
+[ "$(block_name "$GJX" 100 "$GJZ")" = minecraft:stone ] || fail "no floor under the infuser's GUI arena"
+ctl command "execute in minecraft:the_end run fill $((GJX - 6)) 101 184 $((GJX + 8)) 108 196 minecraft:air" >/dev/null
+ctl wait 6 >/dev/null
+ctl command "execute in minecraft:the_end run tp @s $((GJX + 1)).5 101 $GJZ.5" >/dev/null
+ctl wait 20 >/dev/null
+ctl command "clear @s" >/dev/null
+ctl wait 4 >/dev/null
+energised_infuser "$GJX" 101 "$GJZ" 40000
+# The rod waits in hotbar 0 while an empty hand opens the menu (upstream's useWithoutItem).
+hold_rod 20
+ctl command "item replace entity @s hotbar.1 with minecraft:air" >/dev/null
+ctl wait 2 >/dev/null
+ctl select 2 >/dev/null
+ctl wait 2 >/dev/null
+# Retried for the reason FJ's is: the menu-open packet can lag the interaction.
+for attempt in 1 2 3; do
+    ctl look-at "$GJX.5" 101.5 "$GJZ.5" >/dev/null || fail "cannot aim at the infuser at $GJX,101,$GJZ"
+    ctl interact "$GJX" 101 "$GJZ" >/dev/null 2>&1 || true
+    ctl wait 10 >/dev/null
+    GUI_SCREEN=$(ctl screen)
+    [ "$(echo "$GUI_SCREEN" | jq -r '.screen')" = container ] && break
+    echo "  the infuser's menu did not open on attempt $attempt ($GUI_SCREEN); retrying" >&2
+    ctl wait 20 >/dev/null
+done
+echo "$GUI_SCREEN" | jq -e '.screen == "container"' >/dev/null || fail "no container screen opened: $GUI_SCREEN"
+echo "$GUI_SCREEN" | jq -e '.title[0].text | startswith("Blazing Infuser")' >/dev/null \
+    || fail "the opened screen is not the infuser's: $(echo "$GUI_SCREEN" | jq -c '.title')"
+FK_SLOTS=$(echo "$GUI_SCREEN" | jq '[.slots[]? | select(.slot >= 300 and .slot <= 302)] | length')
+[ "$FK_SLOTS" = 3 ] || fail "the infuser menu shows $FK_SLOTS of its three slots: $(echo "$GUI_SCREEN" | jq -c '[.slots[]? | select(.slot >= 300)]')"
+FK_PLAYER=$(echo "$GUI_SCREEN" | jq '[.slots[]? | select(.slot < 300)] | length')
+[ "$FK_PLAYER" = 36 ] || fail "the infuser menu shows $FK_PLAYER player slots, expected 36"
+echo "  the screen opened with slots 300-302 and $(echo "$GUI_SCREEN" | jq '.slots | length') slots in all" >&2
+FK_UI=$(ctl ui)
+FK_RECT=$(jq -c '[.widgets[] | select(.id == "slot-9") | .bounds][0]' <<<"$FK_UI")
+[ "$FK_RECT" != null ] || { echo "$FK_UI" >&2; fail "the infuser screen has no slot-9 widget"; }
+FK_OX=$(jq -r '.[0] - 10 | floor' <<<"$FK_RECT")
+FK_OY=$(jq -r '.[1] - 70 | floor' <<<"$FK_RECT")
+echo "  screen origin $FK_OX,$FK_OY" >&2
+
+# A stone is refused by all three slots: the rod input, the take-only output and the catalyst.
+ctl command "item replace entity @s hotbar.3 with $STONE 1" >/dev/null
+ctl wait 4 >/dev/null
+ctl click-slot 3 >/dev/null
+ctl wait 2 >/dev/null
+for slot in 300 301 302; do
+    ctl click-slot "$slot" >/dev/null
+    ctl wait 4 >/dev/null
+done
+GUI_SCREEN=$(ctl screen)
+for slot in 300 301 302; do
+    [ "$(echo "$GUI_SCREEN" | jq -r "[.slots[]? | select(.slot == $slot) | .item] | first // \"empty\"")" = "empty" ] \
+        || fail "a stone went into menu slot $slot: $(echo "$GUI_SCREEN" | jq -c "[.slots[]? | select(.slot == $slot)]")"
+done
+ctl click-slot 3 >/dev/null
+ctl wait 2 >/dev/null
+echo "  a stone is refused by the rod slot, the output and the catalyst (nothing accepts it)" >&2
+
+# The input rod: a fresh 60,000-quality rod clicked through menu slot 300.
+ctl click-slot 0 >/dev/null
+ctl wait 2 >/dev/null
+ctl click-slot 300 >/dev/null
+ctl wait 6 >/dev/null
+GUI_SCREEN=$(ctl screen)
+[ "$(echo "$GUI_SCREEN" | jq -r '[.slots[]? | select(.slot == 300) | .item] | first // "empty"')" = "$ROD_ITEM" ] \
+    || fail "the rod did not land in menu slot 300: $(echo "$GUI_SCREEN" | jq -c '[.slots[]? | select(.slot == 300)]')"
+# One nether star through the catalyst slot: exactly one run can happen.
+ctl command "item replace entity @s hotbar.3 with minecraft:nether_star 1" >/dev/null
+ctl wait 4 >/dev/null
+ctl click-slot 3 >/dev/null
+ctl wait 2 >/dev/null
+ctl click-slot 302 >/dev/null
+ctl wait 30 >/dev/null
+infuser "$GJX" 101 "$GJZ"
+expect_in_steps 63
+expect_in_quality 61125.000000
+expect_in_duration 20.375000
+expect_in_catalyst empty
+echo "  one star, one run through the menu: steps 64 -> $IN_STEPS, quality 60,000 -> $IN_QUALITY" >&2
+
+# The bar's data are the store in 32-FE units (the wire's short): a catalyst stack keeps the
+# machine running so the two `infuser` readouts sandwich the bar while the store falls.
+ctl command "item replace entity @s hotbar.3 with minecraft:nether_star 32" >/dev/null
+ctl wait 4 >/dev/null
+ctl click-slot 3 >/dev/null
+ctl wait 2 >/dev/null
+ctl click-slot 302 >/dev/null
+ctl wait 4 >/dev/null
+infuserui "$GJX" 101 "$GJZ"
+FK_U0=$INUI_ENERGY
+infuser "$GJX" 101 "$GJZ"
+FK_EA=$IN_ENERGY
+ctl wait 120 >/dev/null
+infuserui "$GJX" 101 "$GJZ"
+FK_U1=$INUI_ENERGY
+infuser "$GJX" 101 "$GJZ"
+FK_EB=$IN_ENERGY
+echo "  the bar: $FK_U0 -> $FK_U1 while the store: $FK_EA -> $FK_EB" >&2
+[ "$FK_U1" -lt "$FK_U0" ] || fail "the bar did not follow the falling store: $FK_U0 -> $FK_U1"
+[ $(( FK_U1 % 32 )) = 0 ] || fail "the bar slot is not in 32-FE units: $FK_U1"
+[ "$FK_U1" -le "$FK_EA" ] || fail "the bar reads $FK_U1, above the earlier store $FK_EA"
+[ "$FK_U1" -ge $(( FK_EB / 32 * 32 )) ] || fail "the bar reads $FK_U1, below the later store $FK_EB"
+
+SHOT_DIR=${SHOT_DIR:-$TMP/shots}
+mkdir -p "$SHOT_DIR"
+ctl screenshot "$SHOT_DIR/fk-infuser-gui.png" >/dev/null || fail "ctl screenshot failed"
+ctl wait 4 >/dev/null
+[ -f "$SHOT_DIR/fk-infuser-gui.png" ] || fail "no screenshot at $SHOT_DIR/fk-infuser-gui.png"
+echo "  screenshot: $SHOT_DIR/fk-infuser-gui.png ($(stat -c%s "$SHOT_DIR/fk-infuser-gui.png") bytes, sha256 $(sha256sum "$SHOT_DIR/fk-infuser-gui.png" | cut -d' ' -f1))"
+ctl close >/dev/null
+ctl wait 4 >/dev/null
+if [ "$SELFTEST_INFUSERGUI" = 1 ]; then
+    echo "(selftest: must fail) asserting the bar rose after the store fell"
+    [ "$FK_U1" -ge "$FK_U0" ] || fail "selftest: the bar reads $FK_U1 after $FK_U0 (artefact: the store fell), so asserting it rose fails - the assertion is alive"
+fi
+}
+
 if [ "${FUELPAYLOAD_ONLY:-0}" = 1 ]; then
     fuel_payload_phases
 elif [ "$SELFTEST_FUELPAYLOAD" = 1 ]; then
     fuel_payload_phases
     fail "selftest: the fuel-payload inversion did not fail"
+elif [ "${ITEMPAYLOAD_ONLY:-0}" = 1 ]; then
+    payload_phases
+elif [ "$SELFTEST_ITEMPAYLOAD" = 1 ]; then
+    payload_phases
+    fail "selftest: the item-payload inversion did not fail"
+elif [ "${REDSTONEMODE_ONLY:-0}" = 1 ]; then
+    redstone_mode_phases
+elif [ "$SELFTEST_REDSTONEMODE" = 1 ]; then
+    redstone_mode_phases
+    fail "selftest: the redstone-mode inversion did not fail"
+elif [ "${COMPARATOR_ONLY:-0}" = 1 ]; then
+    comparator_phases
+elif [ "$SELFTEST_COMPARATOR" = 1 ]; then
+    comparator_phases
+    fail "selftest: the comparator inversion did not fail"
+elif [ "${GENERATORGUI_ONLY:-0}" = 1 ]; then
+    generator_gui_phases
+elif [ "$SELFTEST_GENERATORGUI" = 1 ]; then
+    generator_gui_phases
+    fail "selftest: the generator-gui inversion did not fail"
+elif [ "${MONITORGUI_ONLY:-0}" = 1 ]; then
+    power_monitor_gui_phases
+elif [ "$SELFTEST_MONITORGUI" = 1 ]; then
+    power_monitor_gui_phases
+    fail "selftest: the monitor-gui inversion did not fail"
+elif [ "${DIMCELLGUI_ONLY:-0}" = 1 ]; then
+    dimcell_gui_phases
+elif [ "$SELFTEST_DIMCELLGUI" = 1 ]; then
+    dimcell_gui_phases
+    fail "selftest: the dimcell-gui inversion did not fail"
+elif [ "${BLAZINGGUI_ONLY:-0}" = 1 ]; then
+    blazing_gui_phases
+elif [ "$SELFTEST_BLAZINGGUI" = 1 ]; then
+    blazing_gui_phases
+    fail "selftest: the blazing-gui inversion did not fail"
+elif [ "${AGITATORGUI_ONLY:-0}" = 1 ]; then
+    agitator_gui_phases
+elif [ "$SELFTEST_AGITATORGUI" = 1 ]; then
+    agitator_gui_phases
+    fail "selftest: the agitator-gui inversion did not fail"
+elif [ "${INFUSERGUI_ONLY:-0}" = 1 ]; then
+    infuser_gui_phases
+elif [ "$SELFTEST_INFUSERGUI" = 1 ]; then
+    infuser_gui_phases
+    fail "selftest: the infuser-gui inversion did not fail"
 elif [ "${CELL3RECIPE_ONLY:-0}" = 1 ]; then
     cell3_recipe_phases
 elif [ "$SELFTEST_CELL3RECIPE" = 1 ]; then
@@ -6126,11 +7553,20 @@ elif [ "$SELFTEST_ENDERFACTOR" = 1 ]; then
     enderfactor_phases
     fail "selftest: the enderfactor inversion did not fail"
 else
+    redstone_mode_phases
     cell3_phases
     chargeitem_phases
     infusable_phases
     enderfactor_phases
     dimensionalcell_phases
+    comparator_phases
+    payload_phases
+    generator_gui_phases
+    power_monitor_gui_phases
+    dimcell_gui_phases
+    blazing_gui_phases
+    agitator_gui_phases
+    infuser_gui_phases
 fi
 
-echo "PASS: the endergenic generator's infusion carrier was accepted in its own slot (infused=256 factor=1.000), a mode-1 pearl paid the artefact's 300 FE (rfPerHit[1] x 2 x (1+2)/2, not the prose's 600), a held pearl spent 333 FE a tick ((long)(500 x (3-1)/3)) from two replies' own game-time stamps, and a stone in the slot was refused and kept server-side. Earlier: the coal generator's infusion carrier raised its burn to 750 ticks (600 + (int)(600*0.5/2)) and its rate to 90 FE a tick (60 + (long)(60*0.5)), the two info replies' own t=/energy=/burn= closing ΔE == 90 × Δburn, while the un-infused generator gave 60 × Δburn and a 600-tick burn and a stone in the infusion slot was refused and stayed server-side. Earlier: the coal generator's charge slot inserted exactly 1,000 FE a tick into a powercell item's own energy component, the two info replies' t= closing the rate, and the store fell by exactly what the item gained; a stone in that slot was refused and kept on the server. Earlier: a blazing infuser spends one catalyst and 10 FE a run on the 11th tick after its counter resets (the field is 10, the period 11 — two replies' counters close it exactly), raising the rod's quality by the catalyst's percentage of a whole 64-step stack (a nether star +1,125 on a 60,000-quality rod, redstone +375 quality and no duration), moving it to the output slot on its last step, costing exactly one catalyst and 10 of its 50,000 FE a run (a hopper-fed window proved one run every 11 ticks over several runs), infusing nothing without a catalyst, and refusing a stone; its recipe needs the parent's dimensional shard and machine frame. Earlier: a blazing agitator is a 3x3 box of blazing rods whose quality and duration climb by the square of a factor built from the neighbouring rods and whose clocks run down — three rods in a row rose 0.5176/0.5523/0.5176 a tick (the artefact's 0.2275/0.235/0.2275 adjacency factors, not a factor of 1), matched the single-precision fold of the whole box to four decimals over the window the two replies named, spent exactly 10 FE a tick of the 50,000 buffer, took exactly 100 FE a tick from a neighbour, moved finished rods to one of nine output slots unless their slot was locked, converted a plain blaze rod, refused an already-infused one and a stone, carried an agitated rod's component out through a hopper, and kept its store, locks and rods across a relaunch; its recipe needs the parent's machine frame and the absent #c:rods/blaze tag. Earlier: a blazing generator is four rod slots whose rates each climb the artefact's 1/150th-of-the-gap curve onto a 60 FE a tick ceiling over a 1,000,000 FE store — the rate over the window two replies named matched the single-precision fold to six decimals, a rod at its ceiling raised the store by exactly 60 FE per game tick, the 400-tick rod emptied its slot at its 400th tick and the rate decayed a 30th of the gap a tick until working fell and the store stopped, a doctored 999,995 FE generator clamped at 1,000,000 while still burning, the store pushed its whole 100,000 FE into a neighbour with no reserve, the rod's rftoolspower:blazing_rod_data component survived the give and the game read it back, the store and the rods survived a relaunch, a stone was refused as a rod, and the carried recipe needs the parent's machine frame. Earlier: a power level is a 0..9 redstone reading of the block it faces — at 250,000 of 500,000 FE its display face's wire read power=5 (stored * 10 / capacity, not the brief's 4), at 0 FE it read 0, at a full store it clamped to 9, the mirror state and the readout agreed, and a wire on another face stayed 0; the powerlevel refusal and the recipe's missing parent are parsed. Earlier: an ender monitor is a one-tick redstone pulse for the one generator event its mode names — the pearl's arrival lit its display face's output and a lamp beside it for exactly one sampled tick and cleared, the same shot left it silent once its mode was set to 'lost', a pearl lost at an idle destination pulsed both the 'arrived' and the 'lost' monitors, a monitor whose display points at the generator never pulsed, the modes and counters survive a relaunch, the endermonitor refusals parse, and its recipe needs the parent's machine base. Earlier: the endergenic pair fires a pearl across a 2-tick link and the destination pays rfPerHit[mode] x 2 when it lands inside the 15-tick charging window and nothing when it lands at idle; a charge with no injector makes no FE; the generator pushes all but its 2,000 FE reserve; a broken endergenic carries its store; both endergenic recipes need the parent machine frame; the enderlink refusals parse; the store and the link survive a relaunch. Earlier: a fresh cell1 is empty with six NONE faces; against a 100,000 FE generator it refuses the push until its west face is set INPUT, then takes exactly 250 FE a tick (tier1MaxRFPerTick) until the generator is empty, with the two stores adding up to the 100,000 seeded; a second cell1 beside it shares one network (3,000/1,000,000 in both), and a cell with a gap does not; a cell2 beside a cell1 joins the same network (5,000/4,500,000) while one with a gap stays alone (4,000,000) — the network is adjacency, not tier; an OUTPUT face pushes 250 FE a tick into a neighbour with nothing created or lost; the store and the face modes survive save and relaunch; a broken cell carries its own store and placing it gives it back; the power core's recipe crafts once and consumes its diamond, redstone block and three redstones, while cell1's recipe crafts nothing without the parent's machine frame; and the side command's bad face, bad mode and no-cell refusals parse as replies. Earlier still: a dimensional cell's charge slot (slot 2) charged a powercell item at exactly 30,000 FE a tick (powercellChargePerTick) out of a card-linked 100,000 FE pool over a frozen stepped window between two dimcell replies, the item holding the whole seed at rest while both linked cells read the drained pool, and a stone in that slot was refused and kept server-side; a dimensional cell's card-copy slot (slot 1) wrote its channel 23 onto a blank card clicked into it (onUpdateSlot(1) writes getNetworkId()), the copied card came back out through a hopper under the cell and linked a fresh cell into the same 50,000 FE pool, and a stone in that slot was refused and kept server-side. Earlier: in a two-package game (rftoolsbase's content loaded as a second --dev-mod) the dimensionalcell_simple recipe crafted 1x from exactly 4 redstone blocks, 2 diamonds, 2 quartz and the parent's machine frame, and the normal recipe likewise, every ingredient consumed; a stone in the frame's cell crafted nothing, and the advanced pattern with a plain diamond for the absent rftoolsbase:infused_diamond crafted nothing either. Earlier still: in the same two-package game the coal generator recipe crafted 1x rftoolspower:coalgenerator from exactly 6 coals, 2 redstone torches and 1 machine frame, every ingredient consumed; the stone-centre pattern crafted nothing. Earlier still: in the same two-package game the power monitor recipe crafted 1x rftoolspower:power_monitor from exactly 1 comparator, 2 redstone, 1 machine base and 1 redstone block, every ingredient consumed; the stone-centre pattern (phase T) crafted nothing. Earlier still: in the same two-package game the ender monitor recipe crafted 1x rftoolspower:ender_monitor from exactly 1 ender pearl (#c:ender_pearls), 3 redstone, 1 machine base and 2 redstone torches, every ingredient consumed; the stone-centre pattern crafted nothing. Earlier still: in the same two-package game the advanced dimensional-cell recipe crafted 1x rftoolspower:dimensionalcell_advanced from exactly 4 redstone blocks, 4 rftoolsbase:infused_diamond and 1 normal rftoolspower:dimensionalcell, every ingredient consumed; the plain-diamond pattern (DN) crafted nothing. Earlier still: in the same two-package game the cell1 recipe crafted 1x rftoolspower:cell1 from exactly 4 redstone, 4 rftoolspower:power_core1 and 1 rftoolsbase:machine_frame, every ingredient consumed; the stone-centre pattern (AC) crafted nothing. Earlier still: in the same two-package game the endergenic recipe crafted 1x rftoolspower:endergenic from exactly 4 diamonds, 2 ender pearls (#c:ender_pearls), 2 rftoolsbase:infused_enderpearl and 1 rftoolsbase:machine_frame, every ingredient consumed; the stone-centre pattern (AK) crafted nothing, and the pearl injector's recipe stays blocked(#c:chests-absent); the power level recipe crafted 1x rftoolspower:power_level from exactly 1 glass pane (#c:glass_panes), 2 redstone, 1 rftoolsbase:machine_base and 1 redstone block, every ingredient consumed; the stone-centre pattern (AW) crafted nothing; the power core 2 item gives held x1 and its recipe crafts 1x rftoolspower:power_core2 from exactly 4 rftoolsbase:dimensionalshard, 1 emerald, 3 redstone and 1 redstone block, every ingredient consumed; the diamond-for-shard pattern crafted nothing; the cell2 recipe copied the centre cell1's seeded 12345 FE onto the result cell2 (block_entity_data retagged to cell2_block_entity, parsed exact), consumed every ingredient, and an unseeded centre crafted a plain cell2 with no copied component; the cell3 recipe copied the centre cell2's seeded 23456 FE onto the result cell3 (retagged to cell3_block_entity, parsed exact), consumed every ingredient, and an unseeded centre crafted a plain cell3 with no copied component; a broken fuelled generator's item carries its fuel slot (coal x1, id+count parsed exact) beside its store and placing it restores slot and store, while an empty slot carries no fuel keys"
+echo "PASS: a blazing infuser's GUI opened with its three slots and its energy bar - a stone was refused by the rod slot, the take-only output and the catalyst, a rod went into menu slot 300 and one nether star into 302 raised the quality by exactly 1,125 on the one run it allowed, and the bar's 32-FE data sat between two infuser reads of the falling store. Earlier: a blazing agitator's GUI opened with its eighteen slots, its nine lock toggles, its redstone widget and its energy bar - a press on lock00 set lock 0 on the server (the readout and the menu data agree), a second press cleared it, a click between two toggles changed nothing (the differential), the redstone widget cycled ignored/off/on while an Off-mode powered agitator held its store and an On-mode one spent 10 FE a tick, a rod clicked through menu slot 300 landed while a stone was refused by the slot rule, and the bar followed the falling store in its 32-FE units. Earlier: the dimensional cell's GUI opened on a right click with its three container slots, its energy bar read 500 per mille at 125,000 of 250,000 FE and fell to 0 as the charge slot drained the pool, its None/In/Out buttons set all six faces on the server (read back by dimcell) while a click between them changed nothing (the differential), its Stats button cleared the seeded 5k/9k counters, and a card clicked into the link slot bound the cell to channel 41 while a stone was refused. Earlier: the power monitor's GUI opened with its two band sliders over the menu's data slots (level 3 at 250,000 FE), a click at 60 % of the maximum track wrote 0..60 and one at 20 % of the minimum track 20..60, a click between the rows changed nothing (the differential), and a click at the maximum track's edge wrote 100. Earlier: the coal generator's menu opened on a right click with its three container slots and its energy bar - a 250,000 FE store displays 249,984 FE ((250,000/32)*32, the wire's short data value) and fills 26 of the bar's 54 px, a coal, a cell and an infusion carrier clicked into slots 300-302 showed there, and a stone was refused by the fuel slot's menu rule. Earlier: a broken generator's item carries its full charge cell (500,000 FE, the whole payload) and its infusion carrier (infused 128) beside the store, placing it back restores both slots and the store, empty slots carry neither key, a merged payload restores its cell exactly and an unknown id restores nothing, and the container no longer scatters on break. Earlier: the endergenic generator's infusion carrier was accepted in its own slot (infused=256 factor=1.000), a mode-1 pearl paid the artefact's 300 FE (rfPerHit[1] x 2 x (1+2)/2, not the prose's 600), a held pearl spent 333 FE a tick ((long)(500 x (3-1)/3)) from two replies' own game-time stamps, and a stone in the slot was refused and kept server-side. Earlier: the coal generator's infusion carrier raised its burn to 750 ticks (600 + (int)(600*0.5/2)) and its rate to 90 FE a tick (60 + (long)(60*0.5)), the two info replies' own t=/energy=/burn= closing ΔE == 90 × Δburn, while the un-infused generator gave 60 × Δburn and a 600-tick burn and a stone in the infusion slot was refused and stayed server-side. Earlier: the coal generator's charge slot inserted exactly 1,000 FE a tick into a powercell item's own energy component, the two info replies' t= closing the rate, and the store fell by exactly what the item gained; a stone in that slot was refused and kept on the server. Earlier: a blazing infuser spends one catalyst and 10 FE a run on the 11th tick after its counter resets (the field is 10, the period 11 — two replies' counters close it exactly), raising the rod's quality by the catalyst's percentage of a whole 64-step stack (a nether star +1,125 on a 60,000-quality rod, redstone +375 quality and no duration), moving it to the output slot on its last step, costing exactly one catalyst and 10 of its 50,000 FE a run (a hopper-fed window proved one run every 11 ticks over several runs), infusing nothing without a catalyst, and refusing a stone; its recipe needs the parent's dimensional shard and machine frame. Earlier: a blazing agitator is a 3x3 box of blazing rods whose quality and duration climb by the square of a factor built from the neighbouring rods and whose clocks run down — three rods in a row rose 0.5176/0.5523/0.5176 a tick (the artefact's 0.2275/0.235/0.2275 adjacency factors, not a factor of 1), matched the single-precision fold of the whole box to four decimals over the window the two replies named, spent exactly 10 FE a tick of the 50,000 buffer, took exactly 100 FE a tick from a neighbour, moved finished rods to one of nine output slots unless their slot was locked, converted a plain blaze rod, refused an already-infused one and a stone, carried an agitated rod's component out through a hopper, and kept its store, locks and rods across a relaunch; its recipe needs the parent's machine frame and the absent #c:rods/blaze tag. Earlier: a blazing generator is four rod slots whose rates each climb the artefact's 1/150th-of-the-gap curve onto a 60 FE a tick ceiling over a 1,000,000 FE store — the rate over the window two replies named matched the single-precision fold to six decimals, a rod at its ceiling raised the store by exactly 60 FE per game tick, the 400-tick rod emptied its slot at its 400th tick and the rate decayed a 30th of the gap a tick until working fell and the store stopped, a doctored 999,995 FE generator clamped at 1,000,000 while still burning, the store pushed its whole 100,000 FE into a neighbour with no reserve, the rod's rftoolspower:blazing_rod_data component survived the give and the game read it back, the store and the rods survived a relaunch, a stone was refused as a rod, and the carried recipe needs the parent's machine frame. Earlier: a power level is a 0..9 redstone reading of the block it faces — at 250,000 of 500,000 FE its display face's wire read power=5 (stored * 10 / capacity, not the brief's 4), at 0 FE it read 0, at a full store it clamped to 9, the mirror state and the readout agreed, and a wire on another face stayed 0; the powerlevel refusal and the recipe's missing parent are parsed. Earlier: an ender monitor is a one-tick redstone pulse for the one generator event its mode names — the pearl's arrival lit its display face's output and a lamp beside it for exactly one sampled tick and cleared, the same shot left it silent once its mode was set to 'lost', a pearl lost at an idle destination pulsed both the 'arrived' and the 'lost' monitors, a monitor whose display points at the generator never pulsed, the modes and counters survive a relaunch, the endermonitor refusals parse, and its recipe needs the parent's machine base. Earlier: the endergenic pair fires a pearl across a 2-tick link and the destination pays rfPerHit[mode] x 2 when it lands inside the 15-tick charging window and nothing when it lands at idle; a charge with no injector makes no FE; the generator pushes all but its 2,000 FE reserve; a broken endergenic carries its store; both endergenic recipes need the parent machine frame; the enderlink refusals parse; the store and the link survive a relaunch. Earlier: a fresh cell1 is empty with six NONE faces; against a 100,000 FE generator it refuses the push until its west face is set INPUT, then takes exactly 250 FE a tick (tier1MaxRFPerTick) until the generator is empty, with the two stores adding up to the 100,000 seeded; a second cell1 beside it shares one network (3,000/1,000,000 in both), and a cell with a gap does not; a cell2 beside a cell1 joins the same network (5,000/4,500,000) while one with a gap stays alone (4,000,000) — the network is adjacency, not tier; an OUTPUT face pushes 250 FE a tick into a neighbour with nothing created or lost; the store and the face modes survive save and relaunch; a broken cell carries its own store and placing it gives it back; the power core's recipe crafts once and consumes its diamond, redstone block and three redstones, while cell1's recipe crafts nothing without the parent's machine frame; and the side command's bad face, bad mode and no-cell refusals parse as replies. Earlier still: a dimensional cell's charge slot (slot 2) charged a powercell item at exactly 30,000 FE a tick (powercellChargePerTick) out of a card-linked 100,000 FE pool over a frozen stepped window between two dimcell replies, the item holding the whole seed at rest while both linked cells read the drained pool, and a stone in that slot was refused and kept server-side; a dimensional cell's card-copy slot (slot 1) wrote its channel 23 onto a blank card clicked into it (onUpdateSlot(1) writes getNetworkId()), the copied card came back out through a hopper under the cell and linked a fresh cell into the same 50,000 FE pool, and a stone in that slot was refused and kept server-side. Earlier: in a two-package game (rftoolsbase's content loaded as a second --dev-mod) the dimensionalcell_simple recipe crafted 1x from exactly 4 redstone blocks, 2 diamonds, 2 quartz and the parent's machine frame, and the normal recipe likewise, every ingredient consumed; a stone in the frame's cell crafted nothing, and the advanced pattern with a plain diamond for the absent rftoolsbase:infused_diamond crafted nothing either. Earlier still: in the same two-package game the coal generator recipe crafted 1x rftoolspower:coalgenerator from exactly 6 coals, 2 redstone torches and 1 machine frame, every ingredient consumed; the stone-centre pattern crafted nothing. Earlier still: in the same two-package game the power monitor recipe crafted 1x rftoolspower:power_monitor from exactly 1 comparator, 2 redstone, 1 machine base and 1 redstone block, every ingredient consumed; the stone-centre pattern (phase T) crafted nothing. Earlier still: in the same two-package game the ender monitor recipe crafted 1x rftoolspower:ender_monitor from exactly 1 ender pearl (#c:ender_pearls), 3 redstone, 1 machine base and 2 redstone torches, every ingredient consumed; the stone-centre pattern crafted nothing. Earlier still: in the same two-package game the advanced dimensional-cell recipe crafted 1x rftoolspower:dimensionalcell_advanced from exactly 4 redstone blocks, 4 rftoolsbase:infused_diamond and 1 normal rftoolspower:dimensionalcell, every ingredient consumed; the plain-diamond pattern (DN) crafted nothing. Earlier still: in the same two-package game the cell1 recipe crafted 1x rftoolspower:cell1 from exactly 4 redstone, 4 rftoolspower:power_core1 and 1 rftoolsbase:machine_frame, every ingredient consumed; the stone-centre pattern (AC) crafted nothing. Earlier still: in the same two-package game the endergenic recipe crafted 1x rftoolspower:endergenic from exactly 4 diamonds, 2 ender pearls (#c:ender_pearls), 2 rftoolsbase:infused_enderpearl and 1 rftoolsbase:machine_frame, every ingredient consumed; the stone-centre pattern (AK) crafted nothing, and the pearl injector's recipe stays blocked(#c:chests-absent); the power level recipe crafted 1x rftoolspower:power_level from exactly 1 glass pane (#c:glass_panes), 2 redstone, 1 rftoolsbase:machine_base and 1 redstone block, every ingredient consumed; the stone-centre pattern (AW) crafted nothing; the power core 2 item gives held x1 and its recipe crafts 1x rftoolspower:power_core2 from exactly 4 rftoolsbase:dimensionalshard, 1 emerald, 3 redstone and 1 redstone block, every ingredient consumed; the diamond-for-shard pattern crafted nothing; the cell2 recipe copied the centre cell1's seeded 12345 FE onto the result cell2 (block_entity_data retagged to cell2_block_entity, parsed exact), consumed every ingredient, and an unseeded centre crafted a plain cell2 with no copied component; the cell3 recipe copied the centre cell2's seeded 23456 FE onto the result cell3 (retagged to cell3_block_entity, parsed exact), consumed every ingredient, and an unseeded centre crafted a plain cell3 with no copied component; a broken fuelled generator's item carries its fuel slot (coal x1, id+count parsed exact) beside its store and placing it restores slot and store, while an empty slot carries no fuel keys"

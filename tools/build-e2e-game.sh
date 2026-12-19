@@ -10,27 +10,28 @@
 # The launcher refuses nested package paths inside a mod folder, so the receiver's source is kept
 # as `.in` files and materialised here, under the launcher's own scratch root (never /tmp).
 set -Eeuo pipefail
-CLONE=$(cd "$(dirname "$0")/../../.." && pwd)
-ROOT=$CLONE/ports
-PORT=$ROOT/rftoolspower
+CLONE=${CLONE:-$(cd "$(dirname "$0")/../../.." && pwd)}
+ROOT=${ROOT:-$CLONE/ports}
+PORT=${PORT:-$ROOT/rftoolspower}
 PIN=7ec3f5b
 # The launcher's built-in SDK base is GitHub releases, where sdk-11cd443 answers
 # 404 (missing runtime asset). launcher-game.sh reads the campaign's signed local
-# channel instead; mirror that here or native-build refuses the mod tools.
+# channel instead; mirror that here or native-build refuses the mod tools. A
+# hosted run already exports the URL base, which wins.
 export HORIZON_SDK_BASE=${HORIZON_SDK_BASE:-$ROOT/_shared/sdk/7ec3f5b/channel}
-E2E_ROOT=${HORIZON_E2E_ROOT:-$HOME/.cache/horizon-e2e}
+E2E_ROOT=${HORIZON_E2E_ROOT:-${E2E_ROOT:-$HOME/.cache/horizon-e2e}}
 LAUNCHER_VERSION=0.2.110
 # Released 0.2.110 is calls-tolerant and primary; proof legs fall back to the
 # pin-built launcher via HORIZON_LAUNCHER_OVERRIDE only on a fresh refusal
 # (see launcher-game.sh).
-LAUNCHER=${HORIZON_LAUNCHER_OVERRIDE:-$ROOT/_shared/bin/launcher-$LAUNCHER_VERSION/horizon-launcher}
-DATA=$E2E_ROOT/root/data
-CONFIG=$E2E_ROOT/root/config
-HOME_DIR=$E2E_ROOT/root/home
+LAUNCHER=${LAUNCHER:-${HORIZON_LAUNCHER_OVERRIDE:-$ROOT/_shared/bin/launcher-$LAUNCHER_VERSION/horizon-launcher}}
+DATA=${E2E_DATA:-$E2E_ROOT/root/data}
+CONFIG=${E2E_CONFIG:-$E2E_ROOT/root/config}
+HOME_DIR=${E2E_HOME:-$E2E_ROOT/root/home}
 VERSIONS=$DATA/horizon-launcher/versions
 INSTANCE=${HORIZON_E2E_INSTANCE:-e2e}
 MODSET=$E2E_ROOT/modset
-EXPORT=$E2E_ROOT/$PIN/rftoolspower
+EXPORT=${EXPORT:-$E2E_ROOT/$PIN/rftoolspower}
 
 say() { printf '%s: %s\n' "${0##*/}" "$*" >&2; }
 die() { say "$*"; exit "${2:-1}"; }
@@ -43,7 +44,7 @@ rm -rf "$MODSET"
 mkdir -p "$MODSET/rfpowerharness/src" "$MODSET/rfpowerharness/data/rfpowerharness/horizon/block"
 rsync -a --delete \
     --exclude 'target' --exclude '*.hmod' --exclude 'tools/harness-receiver' \
-    --exclude '__pycache__' \
+    --exclude '__pycache__' --exclude '.git' --exclude 'e2e-shots' --exclude '*.log' \
     "$PORT/" "$MODSET/rftoolspower/"
 cp -a "$PORT/.horizon" "$MODSET/rfpowerharness/.horizon"
 cp -a "$PORT/tools/harness-receiver/flat/horizon-mod.toml.in" "$MODSET/rfpowerharness/horizon-mod.toml"
@@ -55,7 +56,10 @@ cp -a "$PORT/tools/harness-receiver/flat/big_receiver.json" \
       "$MODSET/rfpowerharness/data/rfpowerharness/horizon/block/big_receiver.json"
 
 before=$(ls -1 "$VERSIONS" 2>/dev/null | tr '\n' ' ')
-built_json=$(env XDG_DATA_HOME="$DATA" XDG_CONFIG_HOME="$CONFIG" HOME="$HOME_DIR" \
+# e2e.sh exports HORIZON_LAUNCHER_HOME into its own scratch dir; the launcher must resolve
+# the job's instance from the real data root instead.
+built_json=$(env -u HORIZON_LAUNCHER_HOME -u HORIZON_HOME \
+    XDG_DATA_HOME="$DATA" XDG_CONFIG_HOME="$CONFIG" HOME="$HOME_DIR" \
     "$LAUNCHER" native-build "$MODSET" --instance "$INSTANCE" --trust-native-code --json 2>&1) \
     || { printf '%s\n' "$built_json" >&2; die "native-build of the two-mod set failed" 10; }
 # The launcher *names* the build it selected ("native-… built and selected for its instance"), and
