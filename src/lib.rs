@@ -29,7 +29,7 @@
 //!   `INPUT` faces and pushes through `OUTPUT` ones, and lets a typed component on the powercell
 //!   card link cells at any distance into one shared store.
 //!
-//! `/rftoolspower info|monitor|powerlevel|band|cell|side|endergenic|injector|enderlink|endermonitor|blazing|agitator|agitatelock|infuser|dimcell|dimside|card`
+//! `/rftoolspower info|monitor|powerlevel|band|redstone-mode|cell|side|endergenic|injector|enderlink|endermonitor|blazing|agitator|agitatelock|infuser|infuserui|dimcell|dimside|card`
 //! serves the harness and is the stand-in for the GUIs and the smart wrench this tier does not
 //! carry.
 //!
@@ -70,7 +70,7 @@ impl Hooks for Mod {
         support::on_level_tick_post(&self.queue, host, event);
     }
 
-    /// `/rftoolspower info|monitor|powerlevel|band|cell|side|endergenic|injector|enderlink|endermonitor|blazing|agitator|agitatelock|infuser …`.
+    /// `/rftoolspower info|monitor|powerlevel|band|redstone-mode|cell|side|endergenic|injector|enderlink|endermonitor|blazing|agitator|agitatelock|infuser …`.
     fn register_commands(&self, _host: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
         support::declare_commands(event.commands);
     }
@@ -115,5 +115,16 @@ impl Hooks for Mod {
         event: &mut mod_api::BlockDropsEvent<'_>,
     ) -> Flow {
         support::on_block_drops(level, event)
+    }
+
+    /// A player is about to break a block: the coal generator's live container slots are cleared
+    /// after the tick already mirrored them into its saved compound, so the ee172b7 furnace-class
+    /// removal fallback has nothing to scatter beside the dropped item.
+    fn break_block(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut mod_api::BreakBlockEvent<'_>,
+    ) -> Flow {
+        support::on_break_block(host, event)
     }
 }

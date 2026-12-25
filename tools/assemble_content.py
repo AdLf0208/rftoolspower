@@ -604,6 +604,56 @@ def build(out: Path) -> None:
     # --- data: the block declaration, the tab, the loot table, the recipe, the advancement, tags
     write(out / f"data/rftoolspower/horizon/block/{BLOCK}.json", BLOCK_DECL)
     write(out / "data/rftoolspower/horizon/creative_tab/rftoolspower.json", CREATIVE_TAB)
+    # The generator's menu: three container slots (fuel, charge, infusion) and the two data slots
+    # the screen's energy bar draws from (energy/32, capacity/32; the wire's value is a short).
+    write(
+        out / "data/rftoolspower/horizon/menu/coal_generator_menu.json",
+        {"data_slots": 3, "slots": 3},
+    )
+    # The power monitor's menu: upstream's container has no slots, the pin demands at least one,
+    # so the one slot is a hidden take-only result and the three data slots are the band screen's
+    # (level, minimum, maximum).
+    write(
+        out / "data/rftoolspower/horizon/menu/power_monitor_menu.json",
+        {"data_slots": 3, "slots": 1, "results": [0]},
+    )
+    # The dimensional cell's menu: upstream's three container slots (card, copy, charge) and the
+    # three data slots the screen draws (the bar's per-mille fill, inserted and extracted in kFE).
+    write(
+        out / "data/rftoolspower/horizon/menu/dimensional_cell_menu.json",
+        {"data_slots": 3, "slots": 3},
+    )
+    # The blazing generator's menu: upstream's four rod slots and the seven data slots the screen
+    # draws (the bar as [energy/32, capacity/32], the four rate labels and the redstone widget).
+    write(
+        out / "data/rftoolspower/horizon/menu/blazing_generator_menu.json",
+        {"data_slots": 7, "slots": 4},
+    )
+    # The blazing agitator's menu: upstream's eighteen container slots (9 rod in, 9 rod out) and
+    # the twelve data slots the screen draws (the bar as [energy/32, capacity/32], the nine locks
+    # and the redstone mode).
+    write(
+        out / "data/rftoolspower/horizon/menu/blazing_agitator_menu.json",
+        {"data_slots": 12, "slots": 18},
+    )
+    # The blazing infuser's menu: upstream's three container slots (rod in, rod out, catalyst)
+    # and the two data slots the screen draws (the bar as [energy/32, capacity/32]).
+    write(
+        out / "data/rftoolspower/horizon/menu/blazing_infuser_menu.json",
+        {"data_slots": 2, "slots": 3},
+    )
+    # The endergenic's menu: upstream's container is empty; this port's one carrier slot and the
+    # six data slots the screen draws (the bar in 160-FE units and the four 5-second statistics).
+    write(
+        out / "data/rftoolspower/horizon/menu/endergenic_menu.json",
+        {"data_slots": 6, "slots": 1},
+    )
+    # The pearl injector's menu: upstream's 9x2 pearl buffer and no data slots (its GUI is slots
+    # and a texture only).
+    write(
+        out / "data/rftoolspower/horizon/menu/pearl_injector_menu.json",
+        {"slots": 18},
+    )
     write(out / f"data/rftoolspower/loot_table/blocks/{BLOCK}.json", LOOT)
     write(out / f"data/rftoolspower/recipe/{BLOCK}.json", RECIPE)
     write(out / f"data/rftoolspower/advancement/recipes/misc/{BLOCK}.json", ADVANCEMENT)
